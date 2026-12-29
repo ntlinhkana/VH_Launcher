@@ -2,6 +2,7 @@
 zig-out/
 core/out/
 core/tests/
+ui/tests.zig
 ui-preview/
 *.ppu
 *.o
@@ -9,4 +10,3 @@ ui-preview/
 *.res
 *.pdb
 *.lib
-

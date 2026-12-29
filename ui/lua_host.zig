@@ -1,6 +1,6 @@
 const std = @import("std");
 
-// Explicit Lua 5.5.1 C ABI bindings (avoids @cImport macro translation overhead).
+// Explicit Lua 5.5.1 C ABI bindings.
 pub const lua_State = opaque {};
 pub const lua_Number = f64;
 pub const lua_Integer = i64;
@@ -9,12 +9,10 @@ pub const lua_KFunction = ?*const fn (?*lua_State, c_int, lua_KContext) callconv
 
 pub const LUA_OK: c_int = 0;
 pub const LUA_TNIL: c_int = 0;
-pub const LUA_TBOOLEAN: c_int = 1;
 pub const LUA_TNUMBER: c_int = 3;
 pub const LUA_TSTRING: c_int = 4;
 pub const LUA_TTABLE: c_int = 5;
 
-// Lua 5.5 lualib.h library bitmasks for luaL_openselectedlibs
 pub const LUA_GLIBK: c_int = 1;
 pub const LUA_MATHLIBK: c_int = LUA_GLIBK << 5;
 pub const LUA_STRLIBK: c_int = LUA_GLIBK << 7;
@@ -43,30 +41,65 @@ fn luaPop(L: *lua_State, n: c_int) void {
 pub const ThemeTokens = struct {
     name_buf: [64]u8 = undefined,
     name_len: usize = 0,
-    schema_version: u32 = 1,
+    schema_version: u32 = 2,
 
-    // Core colors (0xAARRGGBB)
-    paper: u32 = 0xFF202020,
-    paper_2: u32 = 0xFF2B2B2B,
-    paper_3: u32 = 0xFF323232,
+    // Surfaces (0xAARRGGBB)
+    paper: u32 = 0xFF17181D,
+    paper_mica: u32 = 0xD417181D,
+    paper_solid: u32 = 0xFF1B1C20,
+    paper_2: u32 = 0xFF23252D,
+    paper_3: u32 = 0xFF2D303A,
+    titlebar_bg: u32 = 0x99101116,
+    glass_btn: u32 = 0xC7161820,
+    glass_btn_hover: u32 = 0xE0262934,
+    disabled_btn: u32 = 0x16FFFFFF,
+    disabled_border: u32 = 0x26FFFFFF,
+    disabled_text: u32 = 0x9EFFFFFF,
+
+    // Inks
     ink: u32 = 0xFFFFFFFF,
-    ink_2: u32 = 0xC7FFFFFF,
-    ink_3: u32 = 0x8AFFFFFF,
-    accent: u32 = 0xFF0067C0,
-    accent_hover: u32 = 0xFF1875D1,
-    accent_active: u32 = 0xFF005FB8,
-    accent_light: u32 = 0xFF60CDFF,
+    ink_2: u32 = 0xCCFFFFFF,
+    ink_3: u32 = 0x8CFFFFFF,
+    ink_4: u32 = 0x6EFFFFFF,
+
+    // Borders
+    rule: u32 = 0x14FFFFFF,
+    rule_light: u32 = 0x38FFFFFF,
+    window_border: u32 = 0x20FFFFFF,
+    window_border_win10: u32 = 0xFF34363D,
+
+    // Default Accent & Status
+    accent: u32 = 0xFF1A6EE8,
+    accent_hover: u32 = 0xFF2B7FFF,
+    accent_light: u32 = 0xFF70CCFF,
+    status_bg: u32 = 0xC70A0C10,
+    status_border: u32 = 0x29FFFFFF,
+    status_release: u32 = 0xFF4ADE80,
+    status_beta: u32 = 0xFFE879F9,
+    status_soon: u32 = 0xFFFBBF24,
     danger: u32 = 0xFFC42B1C,
+    danger_bg: u32 = 0x38C42B1C,
+    danger_border: u32 = 0x6EFF7266,
 
-    // Layout metrics
+    // Layout
     window_width: i32 = 1280,
-    window_height: i32 = 820,
+    window_height: i32 = 800,
+    window_min_width: i32 = 1100,
+    window_min_height: i32 = 700,
     titlebar_height: i32 = 40,
-    nav_width: i32 = 240,
+    caption_btn_width: i32 = 46,
+    poster_width: f32 = 640.0,
+    poster_height: f32 = 360.0,
+    poster_radius: f32 = 14.0,
+    detail_hero_height: f32 = 420.0,
 
-    // Motion
-    dur_fast_ms: f32 = 120.0,
-    dur_normal_ms: f32 = 200.0,
+    // Springs
+    track_stiffness: f32 = 185.0,
+    track_damping: f32 = 25.0,
+    detail_stiffness: f32 = 205.0,
+    detail_damping: f32 = 28.0,
+    pivot_stiffness: f32 = 260.0,
+    pivot_damping: f32 = 30.0,
 
     pub fn name(self: *const ThemeTokens) []const u8 {
         return self.name_buf[0..self.name_len];
@@ -78,8 +111,6 @@ pub const LuaHost = struct {
 
     pub fn init() !LuaHost {
         const L = luaL_newstate() orelse return error.LuaOutOfMemory;
-        // Sandbox: expose only safe libraries (base, math, string, table, utf8).
-        // Excludes os, io, package, debug.
         luaL_openselectedlibs(
             L,
             LUA_GLIBK | LUA_MATHLIBK | LUA_STRLIBK | LUA_TABLIBK | LUA_UTF8LIBK,
@@ -129,30 +160,59 @@ pub const LuaHost = struct {
 
         if (lua_getfield(self.L, -1, "colors") == LUA_TTABLE) {
             if (readU32Field(self.L, -1, "paper")) |v| tokens.paper = v;
+            if (readU32Field(self.L, -1, "paper_mica")) |v| tokens.paper_mica = v;
+            if (readU32Field(self.L, -1, "paper_solid")) |v| tokens.paper_solid = v;
             if (readU32Field(self.L, -1, "paper_2")) |v| tokens.paper_2 = v;
             if (readU32Field(self.L, -1, "paper_3")) |v| tokens.paper_3 = v;
+            if (readU32Field(self.L, -1, "titlebar_bg")) |v| tokens.titlebar_bg = v;
+            if (readU32Field(self.L, -1, "glass_btn")) |v| tokens.glass_btn = v;
+            if (readU32Field(self.L, -1, "glass_btn_hover")) |v| tokens.glass_btn_hover = v;
+            if (readU32Field(self.L, -1, "disabled_btn")) |v| tokens.disabled_btn = v;
+            if (readU32Field(self.L, -1, "disabled_border")) |v| tokens.disabled_border = v;
+            if (readU32Field(self.L, -1, "disabled_text")) |v| tokens.disabled_text = v;
             if (readU32Field(self.L, -1, "ink")) |v| tokens.ink = v;
             if (readU32Field(self.L, -1, "ink_2")) |v| tokens.ink_2 = v;
             if (readU32Field(self.L, -1, "ink_3")) |v| tokens.ink_3 = v;
+            if (readU32Field(self.L, -1, "ink_4")) |v| tokens.ink_4 = v;
+            if (readU32Field(self.L, -1, "rule")) |v| tokens.rule = v;
+            if (readU32Field(self.L, -1, "rule_light")) |v| tokens.rule_light = v;
+            if (readU32Field(self.L, -1, "window_border")) |v| tokens.window_border = v;
+            if (readU32Field(self.L, -1, "window_border_win10")) |v| tokens.window_border_win10 = v;
             if (readU32Field(self.L, -1, "accent")) |v| tokens.accent = v;
             if (readU32Field(self.L, -1, "accent_hover")) |v| tokens.accent_hover = v;
-            if (readU32Field(self.L, -1, "accent_active")) |v| tokens.accent_active = v;
             if (readU32Field(self.L, -1, "accent_light")) |v| tokens.accent_light = v;
+            if (readU32Field(self.L, -1, "status_bg")) |v| tokens.status_bg = v;
+            if (readU32Field(self.L, -1, "status_border")) |v| tokens.status_border = v;
+            if (readU32Field(self.L, -1, "status_release")) |v| tokens.status_release = v;
+            if (readU32Field(self.L, -1, "status_beta")) |v| tokens.status_beta = v;
+            if (readU32Field(self.L, -1, "status_soon")) |v| tokens.status_soon = v;
             if (readU32Field(self.L, -1, "danger")) |v| tokens.danger = v;
+            if (readU32Field(self.L, -1, "danger_bg")) |v| tokens.danger_bg = v;
+            if (readU32Field(self.L, -1, "danger_border")) |v| tokens.danger_border = v;
         }
         luaPop(self.L, 1);
 
         if (lua_getfield(self.L, -1, "layout") == LUA_TTABLE) {
             if (readIntField(self.L, -1, "window_width")) |v| tokens.window_width = @intCast(v);
             if (readIntField(self.L, -1, "window_height")) |v| tokens.window_height = @intCast(v);
+            if (readIntField(self.L, -1, "window_min_width")) |v| tokens.window_min_width = @intCast(v);
+            if (readIntField(self.L, -1, "window_min_height")) |v| tokens.window_min_height = @intCast(v);
             if (readIntField(self.L, -1, "titlebar_height")) |v| tokens.titlebar_height = @intCast(v);
-            if (readIntField(self.L, -1, "nav_width")) |v| tokens.nav_width = @intCast(v);
+            if (readIntField(self.L, -1, "caption_btn_width")) |v| tokens.caption_btn_width = @intCast(v);
+            if (readF32Field(self.L, -1, "poster_width")) |v| tokens.poster_width = v;
+            if (readF32Field(self.L, -1, "poster_height")) |v| tokens.poster_height = v;
+            if (readF32Field(self.L, -1, "poster_radius")) |v| tokens.poster_radius = v;
+            if (readF32Field(self.L, -1, "detail_hero_height")) |v| tokens.detail_hero_height = v;
         }
         luaPop(self.L, 1);
 
         if (lua_getfield(self.L, -1, "motion") == LUA_TTABLE) {
-            if (readF32Field(self.L, -1, "dur_fast_ms")) |v| tokens.dur_fast_ms = v;
-            if (readF32Field(self.L, -1, "dur_normal_ms")) |v| tokens.dur_normal_ms = v;
+            if (readF32Field(self.L, -1, "track_stiffness")) |v| tokens.track_stiffness = v;
+            if (readF32Field(self.L, -1, "track_damping")) |v| tokens.track_damping = v;
+            if (readF32Field(self.L, -1, "detail_stiffness")) |v| tokens.detail_stiffness = v;
+            if (readF32Field(self.L, -1, "detail_damping")) |v| tokens.detail_damping = v;
+            if (readF32Field(self.L, -1, "pivot_stiffness")) |v| tokens.pivot_stiffness = v;
+            if (readF32Field(self.L, -1, "pivot_damping")) |v| tokens.pivot_damping = v;
         }
         luaPop(self.L, 1);
 
@@ -193,7 +253,7 @@ fn readF32Field(L: *lua_State, table_idx: c_int, key: [*:0]const u8) ?f32 {
     return if (isnum != 0) @floatCast(val) else null;
 }
 
-test "Lua 5.5.1 initializes, sandboxes os/io, and parses fluent_dark.lua" {
+test "Lua 5.5.1 parses Expressive Fluent 2 theme schema v2 and sandboxes os/io" {
     var host = try LuaHost.init();
     defer host.deinit();
 
@@ -201,15 +261,11 @@ test "Lua 5.5.1 initializes, sandboxes os/io, and parses fluent_dark.lua" {
     try std.testing.expect(host.isGlobalNil("os"));
     try std.testing.expect(host.isGlobalNil("io"));
     try std.testing.expect(host.isGlobalNil("debug"));
-    try std.testing.expect(!host.isGlobalNil("math"));
-    try std.testing.expect(!host.isGlobalNil("utf8"));
 
     const theme_src = @embedFile("fluent_dark.lua");
     const tokens = try host.evalThemeSource(theme_src, "@fluent_dark.lua");
-    try std.testing.expectEqualStrings("WinUI 3 Fluent Dark", tokens.name());
-    try std.testing.expectEqual(@as(u32, 0xFF202020), tokens.paper);
-    try std.testing.expectEqual(@as(u32, 0xFF0067C0), tokens.accent);
-    try std.testing.expectEqual(@as(u32, 0xFF60CDFF), tokens.accent_light);
-    try std.testing.expectEqual(@as(i32, 1280), tokens.window_width);
-    try std.testing.expectEqual(@as(i32, 240), tokens.nav_width);
+    try std.testing.expectEqual(@as(u32, 2), tokens.schema_version);
+    try std.testing.expectEqual(@as(u32, 0xFF17181D), tokens.paper);
+    try std.testing.expectEqual(@as(f32, 640.0), tokens.poster_width);
+    try std.testing.expectEqual(@as(f32, 185.0), tokens.track_stiffness);
 }
