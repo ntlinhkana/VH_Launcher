@@ -240,4 +240,27 @@ pub fn build(b: *std.Build) void {
     const test_step = b.step("test", "Run Zig (Spring + Lua + FFI) and Free Pascal (fpcunit) unit tests");
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&fpc_test_run.step);
+
+    // 6. `zig build package` — builds BOTH Inno Setup Installer (.exe) and Paired Portable (.zip + folder).
+    const pkg_version = b.option(
+        []const u8,
+        "release-version",
+        "Release version string for Inno Setup and Portable ZIP filenames (default: 0.1.6)",
+    ) orelse "0.1.6";
+
+    const pkg_cmd = b.addSystemCommand(&.{
+        "powershell.exe",
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "installer\\package-release.ps1",
+        "-Version",
+        pkg_version,
+    });
+    pkg_cmd.setCwd(b.path("."));
+    pkg_cmd.step.dependOn(b.getInstallStep());
+
+    const package_step = b.step("package", "Build Inno Setup x64 installer (.exe) alongside paired portable (.zip)");
+    package_step.dependOn(&pkg_cmd.step);
 }

@@ -1,5 +1,6 @@
 .zig-cache/
 zig-out/
+dist/
 core/out/
 core/tests/
 ui/tests.zig

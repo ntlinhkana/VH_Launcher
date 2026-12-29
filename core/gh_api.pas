@@ -959,8 +959,13 @@ begin
 end;
 
 function GhIsPortableExePath(const ExePath: UTF8String): Boolean;
+var
+  MarkerPath: UTF8String;
 begin
-  Result := Pos('portable', LowerCase(GhFileName(ExePath))) > 0;
+  if Pos('portable', LowerCase(GhFileName(ExePath))) > 0 then
+    Exit(True);
+  MarkerPath := GhJoinPath(GhParentDir(ExePath), 'portable.marker');
+  Result := GhFileExists(MarkerPath);
 end;
 
 function NormalizeVer(const Raw: UTF8String): UTF8String;
