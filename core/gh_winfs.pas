@@ -49,6 +49,7 @@ procedure GhListImmediateChildren(const DirPath: UTF8String; OutDirs, OutFiles: 
 function GhGetAppDataDir: UTF8String;
 function GhGetTempDir: UTF8String;
 function GhGetExePath: UTF8String;
+function GhGetModuleDir: UTF8String;
 function GhCreateTempSubdir(const Prefix: UTF8String; out OutDir: UTF8String; out ErrMsg: UTF8String): Boolean;
 
 function GhNowRfc3339: UTF8String;
@@ -637,6 +638,18 @@ begin
     Result := WideToUtf8(Copy(UnicodeString(PWideChar(@Buf[0])), 1, Len))
   else
     Result := '';
+end;
+
+function GhGetModuleDir: UTF8String;
+var
+  Buf: array[0..1024] of WideChar;
+  Len: DWORD;
+begin
+  Len := GetModuleFileNameW(HInstance, @Buf[0], Length(Buf));
+  if Len > 0 then
+    Result := GhParentDir(WideToUtf8(Copy(UnicodeString(PWideChar(@Buf[0])), 1, Len)))
+  else
+    Result := GhParentDir(GhGetExePath);
 end;
 
 function GhCreateTempSubdir(const Prefix: UTF8String; out OutDir: UTF8String; out ErrMsg: UTF8String): Boolean;

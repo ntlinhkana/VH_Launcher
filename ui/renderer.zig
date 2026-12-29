@@ -1091,11 +1091,14 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     icons.drawDesktop(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
     g.drawText("Chế độ vận hành & Lưu trữ", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
     const db_sub = if (app.storage_uses_sqlite)
-        "Kết nối SQLite cục bộ (winsqlite3.dll -> %APPDATA%\\com.gekkahima.launcher\\launcher.db)"
+        (if (app.is_portable)
+            "Kết nối SQLite 3.55.0 tĩnh -> %APPDATA%\\com.gekkahima.launcher\\launcher.db"
+        else
+            "Kết nối SQLite cục bộ (sqlite3.dll -> %APPDATA%\\com.gekkahima.launcher\\launcher.db)")
     else
         "Chế độ dự phòng JSON cục bộ (%APPDATA%\\com.gekkahima.launcher\\launcher.state.json)";
     g.drawText(db_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 520.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    g.drawText(if (app.is_portable) "Bản Portable" else "Bản Cài đặt", .body_medium, 13.0, .{ .x = x + inner_w - 160.0, .y = y, .w = 160.0, .h = 54.0 }, app.tokens.ink_2, .right, .center, true);
+    g.drawText(if (app.is_portable) "Bản Portable (1 tệp)" else "Bản Cài đặt", .body_medium, 13.0, .{ .x = x + inner_w - 170.0, .y = y, .w = 170.0, .h = 54.0 }, app.tokens.ink_2, .right, .center, true);
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
     y += 86.0 + (1.0 - ease) * 10.0;
 
@@ -1107,14 +1110,16 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawText("Kiểm tra phiên bản mới", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
     const upd_sub = if (app.update_status_msg.len > 0)
         app.update_status_msg.slice()
+    else if (app.is_portable)
+        "Cập nhật nguyên tử 1 tệp .exe duy nhất qua GitHub Releases"
     else
-        "Cập nhật nguyên tử đồng bộ tệp .exe và thư viện lõi .dll qua GitHub Releases";
+        "Cập nhật tự động qua gói cài đặt Inno Setup trên GitHub Releases";
     g.drawText(upd_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
 
-    if (app.update_available and app.is_portable) {
+    if (app.update_available) {
         const inst_r = d2d.Rect{ .x = x + inner_w - 172.0, .y = y + 10.0, .w = 172.0, .h = 34.0 };
         if (app.update_installing) {
-            drawButtonDisabled(g, app, inst_r, "Đang tải bản mới...");
+            drawButtonDisabled(g, app, inst_r, if (app.is_portable) "Đang tải bản mới..." else "Đang chạy trình cài đặt...");
         } else {
             drawButtonAccent(g, app, pal, inst_r, "Cập nhật ngay", false, app.hover_kind == .settings_install_update);
             if (can_hit) app.pushHit(.settings_install_update, 0, inst_r, true);

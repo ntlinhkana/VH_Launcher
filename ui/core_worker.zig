@@ -1,4 +1,5 @@
 const std = @import("std");
+const build_options = @import("build_options");
 const core_ffi = @import("core_ffi.zig");
 const state = @import("app_state.zig");
 const d2d = @import("gfx/d2d.zig");
@@ -28,9 +29,12 @@ extern "kernel32" fn CreateThread(
     lpThreadId: ?*DWORD,
 ) callconv(.winapi) HANDLE;
 extern "kernel32" fn GetTickCount64() callconv(.winapi) u64;
+extern "kernel32" fn GetModuleFileNameW(hModule: ?*anyopaque, lpFilename: [*]u16, nSize: u32) callconv(.winapi) u32;
+extern "kernel32" fn WideCharToMultiByte(cp: u32, flags: u32, wide: [*]const u16, wide_len: i32, out: ?[*]u8, out_cap: i32, def_ch: ?*const u8, used_def: ?*i32) callconv(.winapi) i32;
 extern "user32" fn PostMessageW(hWnd: HWND, Msg: u32, wParam: usize, lParam: isize) callconv(.winapi) BOOL;
 
 const INFINITE: DWORD = 0xFFFFFFFF;
+const CP_UTF8: u32 = 65001;
 
 const BUNDLED_CONFIG_CANDIDATES = [_][*:0]const u8{
     "config\\launcher.config.json",
@@ -38,7 +42,28 @@ const BUNDLED_CONFIG_CANDIDATES = [_][*:0]const u8{
     "F:\\VH_Launcher\\src-tauri\\config\\launcher.config.json",
 };
 
-fn findBundledConfigReadOnly() ?[*:0]const u8 {
+fn buildExeRelativePathUtf8(rel_subpath: []const u8, out_buf: *[1024]u8) ?[*:0]const u8 {
+    var wbuf: [512]u16 = undefined;
+    const wlen = GetModuleFileNameW(null, &wbuf, wbuf.len);
+    if (wlen == 0 or wlen >= wbuf.len) return null;
+    var last_sep: usize = 0;
+    for (wbuf[0..wlen], 0..) |ch, idx| {
+        if (ch == '\\' or ch == '/') last_sep = idx + 1;
+    }
+    if (last_sep == 0) return null;
+    const dir_utf8_len = WideCharToMultiByte(CP_UTF8, 0, &wbuf, @intCast(last_sep), out_buf, @intCast(out_buf.len - 1), null, null);
+    if (dir_utf8_len <= 0) return null;
+    const dlen: usize = @intCast(dir_utf8_len);
+    if (dlen + rel_subpath.len + 1 > out_buf.len) return null;
+    @memcpy(out_buf[dlen .. dlen + rel_subpath.len], rel_subpath);
+    out_buf[dlen + rel_subpath.len] = 0;
+    return out_buf[0 .. dlen + rel_subpath.len :0];
+}
+
+fn findBundledConfigReadOnly(out_buf: *[1024]u8) ?[*:0]const u8 {
+    if (buildExeRelativePathUtf8("config\\launcher.config.json", out_buf)) |p| {
+        if (d2d.winFileMtime(p) != 0) return p;
+    }
     for (BUNDLED_CONFIG_CANDIDATES) |p| {
         if (d2d.winFileMtime(p) != 0) return p;
     }
@@ -298,8 +323,12 @@ pub const CoreWorker = struct {
 
         switch (job.kind) {
             .fetch_catalog => {
+                // Enforce compile-time runtime mode (installed vs portable) before initializing Core
+                self.core.setRuntimeMode(build_options.is_portable);
+
                 // Ensure Core initialized against real %APPDATA%\com.gekkahima.launcher + read-only config
-                const bundled = findBundledConfigReadOnly();
+                var cfg_path_buf: [1024]u8 = undefined;
+                const bundled = findBundledConfigReadOnly(&cfg_path_buf);
                 if (self.core.initCoreWithMsg(null, bundled, false, &err_buf)) |init_err| {
                     var ev = CoreEvent{ .kind = .catalog_failed, .ok = false };
                     ev.str_a.set(init_err);
@@ -485,7 +514,11 @@ pub const CoreWorker = struct {
                 const res = self.core.installPortableUpdateJson(state.APP_VERSION, &self.cancel_flag, &err_buf) catch {
                     var ev = CoreEvent{ .kind = .update_installed, .ok = false };
                     const emsg = std.mem.sliceTo(&err_buf, 0);
-                    ev.str_a.set(if (emsg.len > 0) emsg else "Cập nhật Portable thất bại.");
+                    const fallback_err = if (build_options.is_portable)
+                        "Cập nhật Portable thất bại."
+                    else
+                        "Cập nhật bản cài đặt thất bại.";
+                    ev.str_a.set(if (emsg.len > 0) emsg else fallback_err);
                     self.pushEvent(ev);
                     return;
                 };

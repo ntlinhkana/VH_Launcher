@@ -697,7 +697,22 @@ begin
       Exit(False);
   end
   else
+  begin
     DefaultCfg := GhDefaultLauncherConfig;
+    // On a clean install with no bundled production config, seed initial user config from read-only template if present
+    if not GhFileExists(TargetPath) then
+    begin
+      if GhFileExists(GhJoinPath(GhJoinPath(GhParentDir(GhGetExePath), 'config'), 'launcher.config.default.json')) and
+         GhReadAllBytes(GhJoinPath(GhJoinPath(GhParentDir(GhGetExePath), 'config'), 'launcher.config.default.json'), DefaultBytes, ErrMsg) then
+      begin
+        SetLength(DefaultText, Length(DefaultBytes));
+        if Length(DefaultBytes) > 0 then Move(DefaultBytes[0], DefaultText[1], Length(DefaultBytes));
+        if not GhParseLauncherConfigJson(DefaultText, DefaultCfg, ErrMsg) then
+          DefaultCfg := GhDefaultLauncherConfig;
+        ErrMsg := '';
+      end;
+    end;
+  end;
 
   if not GhFileExists(TargetPath) then
   begin

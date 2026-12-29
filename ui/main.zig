@@ -1,4 +1,5 @@
 const std = @import("std");
+const build_options = @import("build_options");
 const lua_host = @import("lua_host.zig");
 const core_ffi = @import("core_ffi.zig");
 const core_worker = @import("core_worker.zig");
@@ -85,6 +86,11 @@ const PAINTSTRUCT = extern struct {
 };
 
 extern "kernel32" fn GetModuleHandleW(lpModuleName: ?[*:0]const u16) callconv(.winapi) HINSTANCE;
+extern "kernel32" fn GetProcAddress(hModule: HINSTANCE, lpProcName: [*:0]const u8) callconv(.winapi) ?*const anyopaque;
+extern "kernel32" fn GetModuleFileNameW(hModule: HINSTANCE, lpFilename: [*]u16, nSize: DWORD) callconv(.winapi) DWORD;
+extern "kernel32" fn WideCharToMultiByte(cp: UINT, flags: DWORD, wide: [*]const u16, wide_len: i32, out: ?[*]u8, out_cap: i32, def_ch: ?*const u8, used_def: ?*i32) callconv(.winapi) i32;
+extern "kernel32" fn CreateMutexW(lpMutexAttributes: ?*anyopaque, bInitialOwner: BOOL, lpName: ?[*:0]const u16) callconv(.winapi) HANDLE;
+extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(.winapi) BOOL;
 extern "kernel32" fn QueryPerformanceCounter(lpPerformanceCount: *i64) callconv(.winapi) BOOL;
 extern "kernel32" fn QueryPerformanceFrequency(lpFrequency: *i64) callconv(.winapi) BOOL;
 extern "kernel32" fn GetCommandLineW() callconv(.winapi) [*:0]const u16;
@@ -163,6 +169,19 @@ const TME_LEAVE: DWORD = 0x00000002;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
 const STD_OUTPUT_HANDLE: DWORD = 0xFFFFFFF5;
+const LOAD_LIBRARY_SEARCH_APPLICATION_DIR: DWORD = 0x00000200;
+const LOAD_LIBRARY_SEARCH_SYSTEM32: DWORD = 0x00000800;
+const CP_UTF8: UINT = 65001;
+
+const FnSetDefaultDllDirectories = *const fn (DWORD) callconv(.winapi) BOOL;
+
+fn hardenDllSearchPath() void {
+    const k32_name = std.unicode.utf8ToUtf16LeStringLiteral("kernel32.dll");
+    const k32 = GetModuleHandleW(k32_name) orelse return;
+    const raw = GetProcAddress(k32, "SetDefaultDllDirectories") orelse return;
+    const fn_ptr: FnSetDefaultDllDirectories = @ptrCast(@alignCast(raw));
+    _ = fn_ptr(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
 
 const WM_DESTROY: UINT = 0x0002;
 const WM_SIZE: UINT = 0x0005;
@@ -233,6 +252,7 @@ const ShellCtx = struct {
     needs_redraw: bool = false,
     tracking_mouse: bool = false,
     theme_path: ?[*:0]const u8 = null,
+    theme_path_buf: [1024]u8 = @splat(0),
     theme_mtime: u64 = 0,
 
     fn requestRedraw(self: *ShellCtx) void {
@@ -291,6 +311,34 @@ const ShellCtx = struct {
     }
 
     fn detectThemeFile(self: *ShellCtx) void {
+        // 1. Prefer read-only theme beside the running executable (<exe_dir>\themes\fluent_dark.lua)
+        var wbuf: [512]u16 = undefined;
+        const wlen = GetModuleFileNameW(null, &wbuf, wbuf.len);
+        if (wlen > 0 and wlen < wbuf.len) {
+            var last_sep: usize = 0;
+            for (wbuf[0..wlen], 0..) |ch, idx| {
+                if (ch == '\\' or ch == '/') last_sep = idx + 1;
+            }
+            if (last_sep > 0) {
+                const n = WideCharToMultiByte(CP_UTF8, 0, &wbuf, @intCast(last_sep), &self.theme_path_buf, @intCast(self.theme_path_buf.len - 1), null, null);
+                const suffix = "themes\\fluent_dark.lua";
+                if (n > 0) {
+                    const dlen: usize = @intCast(n);
+                    if (dlen + suffix.len + 1 <= self.theme_path_buf.len) {
+                        @memcpy(self.theme_path_buf[dlen .. dlen + suffix.len], suffix);
+                        self.theme_path_buf[dlen + suffix.len] = 0;
+                        const candidate: [*:0]const u8 = self.theme_path_buf[0 .. dlen + suffix.len :0];
+                        const mt = d2d.winFileMtime(candidate);
+                        if (mt != 0) {
+                            self.theme_path = candidate;
+                            self.theme_mtime = mt;
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        // 2. Fallback to relative dev paths (embedded @embedFile remains final fallback)
         for (THEME_PATHS) |p| {
             const mt = d2d.winFileMtime(p);
             if (mt != 0) {
@@ -541,7 +589,10 @@ const ShellCtx = struct {
                 .update_installed => {
                     self.app.update_installing = false;
                     if (ev.ok) {
-                        self.app.showToast("Đang áp dụng cập nhật đồng bộ .exe + .dll và khởi động lại...");
+                        self.app.showToast(if (self.app.is_portable)
+                            "Đang áp dụng bản Portable mới và khởi động lại..."
+                        else
+                            "Đang chạy trình cài đặt cập nhật tự động và khởi động lại...");
                         _ = PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
                     } else {
                         self.app.update_status_msg.set(ev.str_a.slice());
@@ -705,7 +756,7 @@ const ShellCtx = struct {
                 }
             },
             .settings_install_update => {
-                if (!self.app.update_installing and self.app.update_available and self.app.is_portable) {
+                if (!self.app.update_installing and self.app.update_available) {
                     self.app.update_installing = true;
                     if (self.worker) |w| {
                         w.enqueueJob(.{ .kind = .install_portable_update });
@@ -1183,7 +1234,17 @@ fn writeStdout(msg: []const u8) void {
     _ = WriteFile(h, msg.ptr, @intCast(msg.len), &written, null);
 }
 
-pub fn main() !void {
+pub fn runApp() !void {
+    // Restrict dynamic DLL search strictly to application directory + System32 before loading any DLLs
+    hardenDllSearchPath();
+
+    // Named mutex coordinated with Inno Setup AppMutex / CloseApplications / RestartApplications
+    const app_mutex_name = std.unicode.utf8ToUtf16LeStringLiteral("GekkaHimaLauncher_Running");
+    const app_mutex = CreateMutexW(null, 0, app_mutex_name);
+    defer if (app_mutex != null) {
+        _ = CloseHandle(app_mutex);
+    };
+
     d2d.winEnableDpiAwareness();
     _ = CoInitializeEx(null, COINIT_APARTMENTTHREADED);
     defer CoUninitialize();
@@ -1198,6 +1259,9 @@ pub fn main() !void {
 
     var core_opt: ?core_ffi.CoreApi = core_ffi.CoreApi.loadDefault() catch null;
     defer if (core_opt) |*c| c.deinit();
+    if (core_opt) |*c| {
+        c.setRuntimeMode(build_options.is_portable);
+    }
     const core_ver: []const u8 = if (core_opt) |*c| c.versionString() else "0.1.6";
 
     var ctx = ShellCtx{
@@ -1205,6 +1269,7 @@ pub fn main() !void {
         .core = core_opt,
         .app = state.AppState.init(tokens, core_ver),
     };
+    ctx.app.is_portable = build_options.is_portable;
     ctx.app.os_build = d2d.winBuildNumber();
     _ = QueryPerformanceFrequency(&ctx.qpc_freq);
     _ = QueryPerformanceCounter(&ctx.last_qpc);
@@ -1379,3 +1444,8 @@ pub fn main() !void {
         }
     }
 }
+
+pub fn main() !void {
+    return runApp();
+}
+

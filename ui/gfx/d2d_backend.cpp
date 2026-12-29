@@ -67,7 +67,7 @@ typedef LONG (WINAPI *RtlGetVersionFn)(PRTL_OSVERSIONINFOW);
 typedef BOOL (WINAPI *SetProcessDpiAwarenessContextFn)(HANDLE);
 typedef UINT (WINAPI *GetDpiForWindowFn)(HWND);
 
-extern "C" uint32_t gh_win_build_number(void) {
+extern "C" GH_GFX_API uint32_t gh_win_build_number(void) {
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     if (!ntdll) return 0;
     RtlGetVersionFn fn = (RtlGetVersionFn)(void *)GetProcAddress(ntdll, "RtlGetVersion");
@@ -81,7 +81,7 @@ extern "C" uint32_t gh_win_build_number(void) {
     return 0;
 }
 
-extern "C" int32_t gh_win_transparency_enabled(void) {
+extern "C" GH_GFX_API int32_t gh_win_transparency_enabled(void) {
     DWORD value = 1;
     DWORD size = sizeof(value);
     HKEY key = nullptr;
@@ -95,7 +95,7 @@ extern "C" int32_t gh_win_transparency_enabled(void) {
     return value != 0 ? 1 : 0;
 }
 
-extern "C" int32_t gh_win_apply_backdrop(void *hwnd_ptr, int32_t enable_mica_alt) {
+extern "C" GH_GFX_API int32_t gh_win_apply_backdrop(void *hwnd_ptr, int32_t enable_mica_alt) {
     HWND hwnd = (HWND)hwnd_ptr;
     if (!hwnd) return 0;
 
@@ -126,7 +126,7 @@ extern "C" int32_t gh_win_apply_backdrop(void *hwnd_ptr, int32_t enable_mica_alt
     return 0;
 }
 
-extern "C" void gh_win_enable_dpi_awareness(void) {
+extern "C" GH_GFX_API void gh_win_enable_dpi_awareness(void) {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     if (user32) {
         SetProcessDpiAwarenessContextFn fn =
@@ -141,7 +141,7 @@ extern "C" void gh_win_enable_dpi_awareness(void) {
     SetProcessDPIAware();
 }
 
-extern "C" float gh_win_get_dpi_scale(void *hwnd_ptr) {
+extern "C" GH_GFX_API float gh_win_get_dpi_scale(void *hwnd_ptr) {
     HWND hwnd = (HWND)hwnd_ptr;
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     if (user32 && hwnd) {
@@ -157,7 +157,7 @@ extern "C" float gh_win_get_dpi_scale(void *hwnd_ptr) {
     return (logpx >= 96) ? ((float)logpx / 96.0f) : 1.0f;
 }
 
-extern "C" int32_t gh_win_pick_exe_dialog(void *owner_hwnd, char *out_utf8, size_t out_cap) {
+extern "C" GH_GFX_API int32_t gh_win_pick_exe_dialog(void *owner_hwnd, char *out_utf8, size_t out_cap) {
     if (!out_utf8 || out_cap < 2) return 0;
     out_utf8[0] = '\0';
 
@@ -197,7 +197,7 @@ extern "C" int32_t gh_win_pick_exe_dialog(void *owner_hwnd, char *out_utf8, size
     return ok;
 }
 
-extern "C" int32_t gh_win_open_url_utf8(const char *url_utf8) {
+extern "C" GH_GFX_API int32_t gh_win_open_url_utf8(const char *url_utf8) {
     if (!url_utf8) return 0;
     /* Only allow safe https:// URLs */
     if (strncmp(url_utf8, "https://", 8) != 0) return 0;
@@ -207,7 +207,7 @@ extern "C" int32_t gh_win_open_url_utf8(const char *url_utf8) {
     return ((INT_PTR)res > 32) ? 1 : 0;
 }
 
-extern "C" uint64_t gh_win_file_mtime_utf8(const char *path_utf8) {
+extern "C" GH_GFX_API uint64_t gh_win_file_mtime_utf8(const char *path_utf8) {
     if (!path_utf8) return 0;
     wchar_t wpath[1024];
     if (utf8_to_wide(path_utf8, strlen(path_utf8), wpath, 1024) <= 0) return 0;
@@ -216,7 +216,7 @@ extern "C" uint64_t gh_win_file_mtime_utf8(const char *path_utf8) {
     return (((uint64_t)fad.ftLastWriteTime.dwHighDateTime) << 32) | (uint64_t)fad.ftLastWriteTime.dwLowDateTime;
 }
 
-extern "C" int32_t gh_win_read_file_utf8(const char *path_utf8, uint8_t *out_buf, size_t out_cap, size_t *out_len) {
+extern "C" GH_GFX_API int32_t gh_win_read_file_utf8(const char *path_utf8, uint8_t *out_buf, size_t out_cap, size_t *out_len) {
     if (out_len) *out_len = 0;
     if (!path_utf8 || !out_buf || out_cap == 0) return 0;
     wchar_t wpath[1024];
@@ -388,7 +388,7 @@ static void create_noise_grain(GhGfx *g) {
     }
 }
 
-extern "C" GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uint32_t pixel_h, float dpi) {
+extern "C" GH_GFX_API GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uint32_t pixel_h, float dpi) {
     HWND hwnd = (HWND)hwnd_ptr;
     if (!hwnd) return nullptr;
     if (pixel_w < 16) pixel_w = 16;
@@ -543,7 +543,7 @@ extern "C" GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uint32_t pixel
     return g;
 }
 
-extern "C" void gh_gfx_destroy(GhGfx *g) {
+extern "C" GH_GFX_API void gh_gfx_destroy(GhGfx *g) {
     if (!g) return;
     for (int i = 0; i < g->format_cache_count; ++i) {
         safe_release(&g->format_cache[i].fmt);
@@ -574,7 +574,7 @@ extern "C" void gh_gfx_destroy(GhGfx *g) {
     free(g);
 }
 
-extern "C" int32_t gh_gfx_resize(GhGfx *g, uint32_t pixel_w, uint32_t pixel_h, float dpi) {
+extern "C" GH_GFX_API int32_t gh_gfx_resize(GhGfx *g, uint32_t pixel_w, uint32_t pixel_h, float dpi) {
     if (!g || !g->swapchain || !g->dc) return 0;
     if (pixel_w == 0 || pixel_h == 0) return 1;
     if (dpi < 96.0f) dpi = 96.0f;
@@ -599,7 +599,7 @@ extern "C" int32_t gh_gfx_resize(GhGfx *g, uint32_t pixel_w, uint32_t pixel_h, f
     return 1;
 }
 
-extern "C" int32_t gh_gfx_begin_frame(GhGfx *g, uint32_t clear_argb) {
+extern "C" GH_GFX_API int32_t gh_gfx_begin_frame(GhGfx *g, uint32_t clear_argb) {
     if (!g || !g->dc || !g->target_bmp || g->in_offscreen) return 0;
     g->clip_depth = 0;
     g->opacity_depth = 0;
@@ -625,7 +625,7 @@ extern "C" int32_t gh_gfx_begin_frame(GhGfx *g, uint32_t clear_argb) {
     return 1;
 }
 
-extern "C" int32_t gh_gfx_end_frame(GhGfx *g) {
+extern "C" GH_GFX_API int32_t gh_gfx_end_frame(GhGfx *g) {
     if (!g || !g->dc || !g->in_frame) return 0;
     g->in_frame = 0;
     HRESULT hr = g->dc->EndDraw();
@@ -639,30 +639,30 @@ extern "C" int32_t gh_gfx_end_frame(GhGfx *g) {
 
 /* ── Transforms & Clipping ──────────────────────────────────────────────── */
 
-extern "C" void gh_gfx_set_transform(GhGfx *g, float m11, float m12, float m21, float m22, float dx, float dy) {
+extern "C" GH_GFX_API void gh_gfx_set_transform(GhGfx *g, float m11, float m12, float m21, float m22, float dx, float dy) {
     if (!g || !g->dc) return;
     D2D1_MATRIX_3X2_F m = { m11, m12, m21, m22, dx, dy };
     g->dc->SetTransform(&m);
 }
 
-extern "C" void gh_gfx_reset_transform(GhGfx *g) {
+extern "C" GH_GFX_API void gh_gfx_reset_transform(GhGfx *g) {
     if (!g || !g->dc) return;
     D2D1_MATRIX_3X2_F ident = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
     g->dc->SetTransform(&ident);
 }
 
-extern "C" void gh_gfx_push_rect_clip(GhGfx *g, float x, float y, float w, float h) {
+extern "C" GH_GFX_API void gh_gfx_push_rect_clip(GhGfx *g, float x, float y, float w, float h) {
     if (!g || !g->dc) return;
     D2D1_RECT_F r = { x, y, x + w, y + h };
     g->dc->PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
 }
 
-extern "C" void gh_gfx_pop_rect_clip(GhGfx *g) {
+extern "C" GH_GFX_API void gh_gfx_pop_rect_clip(GhGfx *g) {
     if (!g || !g->dc) return;
     g->dc->PopAxisAlignedClip();
 }
 
-extern "C" void gh_gfx_push_rounded_clip(GhGfx *g, float x, float y, float w, float h, float r, float opacity) {
+extern "C" GH_GFX_API void gh_gfx_push_rounded_clip(GhGfx *g, float x, float y, float w, float h, float r, float opacity) {
     if (!g || !g->dc || !g->d2d_factory || g->clip_depth >= GH_CLIP_STACK_CAP) return;
     if (r <= 0.25f && opacity >= 0.999f) {
         D2D1_RECT_F rc = { x, y, x + w, y + h };
@@ -699,7 +699,7 @@ extern "C" void gh_gfx_push_rounded_clip(GhGfx *g, float x, float y, float w, fl
     g->clip_depth++;
 }
 
-extern "C" void gh_gfx_pop_rounded_clip(GhGfx *g) {
+extern "C" GH_GFX_API void gh_gfx_pop_rounded_clip(GhGfx *g) {
     if (!g || !g->dc || g->clip_depth <= 0) return;
     g->clip_depth--;
     if (g->clip_is_axis[g->clip_depth]) {
@@ -711,7 +711,7 @@ extern "C" void gh_gfx_pop_rounded_clip(GhGfx *g) {
     }
 }
 
-extern "C" void gh_gfx_push_opacity(GhGfx *g, float opacity) {
+extern "C" GH_GFX_API void gh_gfx_push_opacity(GhGfx *g, float opacity) {
     if (!g || !g->dc || g->opacity_depth >= GH_CLIP_STACK_CAP) return;
     if (opacity >= 0.998f) {
         g->opacity_pushed[g->opacity_depth++] = 0;
@@ -732,7 +732,7 @@ extern "C" void gh_gfx_push_opacity(GhGfx *g, float opacity) {
     g->opacity_pushed[g->opacity_depth++] = 1;
 }
 
-extern "C" void gh_gfx_pop_opacity(GhGfx *g) {
+extern "C" GH_GFX_API void gh_gfx_pop_opacity(GhGfx *g) {
     if (!g || !g->dc || g->opacity_depth <= 0) return;
     g->opacity_depth--;
     if (g->opacity_pushed[g->opacity_depth]) {
@@ -741,7 +741,7 @@ extern "C" void gh_gfx_pop_opacity(GhGfx *g) {
     }
 }
 
-extern "C" void gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float w, float h, float solid_until_frac, float bottom_alpha) {
+extern "C" GH_GFX_API void gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float w, float h, float solid_until_frac, float bottom_alpha) {
     if (!g || !g->dc || g->fade_depth >= GH_CLIP_STACK_CAP) return;
     if (solid_until_frac < 0.0f) solid_until_frac = 0.0f;
     if (solid_until_frac > 0.95f) solid_until_frac = 0.95f;
@@ -781,7 +781,7 @@ extern "C" void gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float
     col->Release();
 }
 
-extern "C" void gh_gfx_pop_fade_mask(GhGfx *g) {
+extern "C" GH_GFX_API void gh_gfx_pop_fade_mask(GhGfx *g) {
     if (!g || !g->dc || g->fade_depth <= 0) return;
     g->fade_depth--;
     if (g->fade_brushes[g->fade_depth]) {
@@ -792,7 +792,7 @@ extern "C" void gh_gfx_pop_fade_mask(GhGfx *g) {
 
 /* ── Primitives ─────────────────────────────────────────────────────────── */
 
-extern "C" void gh_gfx_fill_rect(GhGfx *g, float x, float y, float w, float h, uint32_t argb) {
+extern "C" GH_GFX_API void gh_gfx_fill_rect(GhGfx *g, float x, float y, float w, float h, uint32_t argb) {
     if (!g || !g->dc || !g->solid_brush || (argb >> 24) == 0) return;
     D2D1_COLOR_F col = argb_to_d2d(argb);
     g->solid_brush->SetColor(&col);
@@ -800,7 +800,7 @@ extern "C" void gh_gfx_fill_rect(GhGfx *g, float x, float y, float w, float h, u
     g->dc->FillRectangle(&r, g->solid_brush);
 }
 
-extern "C" void gh_gfx_fill_rounded_rect(GhGfx *g, float x, float y, float w, float h, float r, uint32_t argb) {
+extern "C" GH_GFX_API void gh_gfx_fill_rounded_rect(GhGfx *g, float x, float y, float w, float h, float r, uint32_t argb) {
     if (!g || !g->dc || !g->solid_brush || (argb >> 24) == 0) return;
     D2D1_COLOR_F col = argb_to_d2d(argb);
     g->solid_brush->SetColor(&col);
@@ -808,7 +808,7 @@ extern "C" void gh_gfx_fill_rounded_rect(GhGfx *g, float x, float y, float w, fl
     g->dc->FillRoundedRectangle(&rr, g->solid_brush);
 }
 
-extern "C" void gh_gfx_draw_rounded_rect(GhGfx *g, float x, float y, float w, float h, float r, uint32_t argb, float stroke_w) {
+extern "C" GH_GFX_API void gh_gfx_draw_rounded_rect(GhGfx *g, float x, float y, float w, float h, float r, uint32_t argb, float stroke_w) {
     if (!g || !g->dc || !g->solid_brush || (argb >> 24) == 0 || stroke_w <= 0.0f) return;
     D2D1_COLOR_F col = argb_to_d2d(argb);
     g->solid_brush->SetColor(&col);
@@ -817,7 +817,7 @@ extern "C" void gh_gfx_draw_rounded_rect(GhGfx *g, float x, float y, float w, fl
     g->dc->DrawRoundedRectangle(&rr, g->solid_brush, stroke_w, nullptr);
 }
 
-extern "C" void gh_gfx_draw_specular_border(GhGfx *g, float x, float y, float w, float h, float r, uint32_t top_argb, uint32_t bottom_argb, float stroke_w) {
+extern "C" GH_GFX_API void gh_gfx_draw_specular_border(GhGfx *g, float x, float y, float w, float h, float r, uint32_t top_argb, uint32_t bottom_argb, float stroke_w) {
     if (!g || !g->dc || stroke_w <= 0.0f) return;
     D2D1_GRADIENT_STOP stops[3];
     stops[0].position = 0.0f;  stops[0].color = argb_to_d2d(top_argb);
@@ -838,15 +838,15 @@ extern "C" void gh_gfx_draw_specular_border(GhGfx *g, float x, float y, float w,
     col->Release();
 }
 
-extern "C" void gh_gfx_fill_circle(GhGfx *g, float cx, float cy, float r, uint32_t argb) {
+extern "C" GH_GFX_API void gh_gfx_fill_circle(GhGfx *g, float cx, float cy, float r, uint32_t argb) {
     gh_gfx_fill_ellipse(g, cx, cy, r, r, argb);
 }
 
-extern "C" void gh_gfx_draw_circle(GhGfx *g, float cx, float cy, float r, uint32_t argb, float stroke_w) {
+extern "C" GH_GFX_API void gh_gfx_draw_circle(GhGfx *g, float cx, float cy, float r, uint32_t argb, float stroke_w) {
     gh_gfx_draw_ellipse(g, cx, cy, r, r, argb, stroke_w);
 }
 
-extern "C" void gh_gfx_fill_ellipse(GhGfx *g, float cx, float cy, float rx, float ry, uint32_t argb) {
+extern "C" GH_GFX_API void gh_gfx_fill_ellipse(GhGfx *g, float cx, float cy, float rx, float ry, uint32_t argb) {
     if (!g || !g->dc || !g->solid_brush || (argb >> 24) == 0) return;
     D2D1_COLOR_F col = argb_to_d2d(argb);
     g->solid_brush->SetColor(&col);
@@ -854,7 +854,7 @@ extern "C" void gh_gfx_fill_ellipse(GhGfx *g, float cx, float cy, float rx, floa
     g->dc->FillEllipse(&e, g->solid_brush);
 }
 
-extern "C" void gh_gfx_draw_ellipse(GhGfx *g, float cx, float cy, float rx, float ry, uint32_t argb, float stroke_w) {
+extern "C" GH_GFX_API void gh_gfx_draw_ellipse(GhGfx *g, float cx, float cy, float rx, float ry, uint32_t argb, float stroke_w) {
     if (!g || !g->dc || !g->solid_brush || (argb >> 24) == 0 || stroke_w <= 0.0f) return;
     D2D1_COLOR_F col = argb_to_d2d(argb);
     g->solid_brush->SetColor(&col);
@@ -862,7 +862,7 @@ extern "C" void gh_gfx_draw_ellipse(GhGfx *g, float cx, float cy, float rx, floa
     g->dc->DrawEllipse(&e, g->solid_brush, stroke_w, g->round_stroke);
 }
 
-extern "C" void gh_gfx_draw_line(GhGfx *g, float x1, float y1, float x2, float y2, uint32_t argb, float stroke_w) {
+extern "C" GH_GFX_API void gh_gfx_draw_line(GhGfx *g, float x1, float y1, float x2, float y2, uint32_t argb, float stroke_w) {
     if (!g || !g->dc || !g->solid_brush || (argb >> 24) == 0 || stroke_w <= 0.0f) return;
     D2D1_COLOR_F col = argb_to_d2d(argb);
     g->solid_brush->SetColor(&col);
@@ -871,7 +871,7 @@ extern "C" void gh_gfx_draw_line(GhGfx *g, float x1, float y1, float x2, float y
     g->dc->DrawLine(p1, p2, g->solid_brush, stroke_w, g->round_stroke);
 }
 
-extern "C" void gh_gfx_draw_polyline(GhGfx *g, const float *pts_xy, uint32_t count, uint32_t argb, float stroke_w, int32_t closed, int32_t filled) {
+extern "C" GH_GFX_API void gh_gfx_draw_polyline(GhGfx *g, const float *pts_xy, uint32_t count, uint32_t argb, float stroke_w, int32_t closed, int32_t filled) {
     if (!g || !g->dc || !g->d2d_factory || !g->solid_brush || !pts_xy || count < 2 || (argb >> 24) == 0) return;
 
     ID2D1PathGeometry *path = nullptr;
@@ -901,7 +901,7 @@ extern "C" void gh_gfx_draw_polyline(GhGfx *g, const float *pts_xy, uint32_t cou
 
 /* ── Gradients, Ambient Bleed, Grain & Soft Shadows ─────────────────────── */
 
-extern "C" void gh_gfx_fill_linear_grad(
+extern "C" GH_GFX_API void gh_gfx_fill_linear_grad(
     GhGfx *g, float x, float y, float w, float h, float r,
     float x0, float y0, float x1, float y1,
     const GhGradientStop *stops_in, uint32_t stop_count
@@ -932,7 +932,7 @@ extern "C" void gh_gfx_fill_linear_grad(
     col->Release();
 }
 
-extern "C" void gh_gfx_fill_radial_grad(
+extern "C" GH_GFX_API void gh_gfx_fill_radial_grad(
     GhGfx *g, float x, float y, float w, float h, float r,
     float cx, float cy, float rx, float ry,
     const GhGradientStop *stops_in, uint32_t stop_count
@@ -963,14 +963,14 @@ extern "C" void gh_gfx_fill_radial_grad(
     col->Release();
 }
 
-extern "C" void gh_gfx_draw_noise_grain(GhGfx *g, float x, float y, float w, float h, float opacity) {
+extern "C" GH_GFX_API void gh_gfx_draw_noise_grain(GhGfx *g, float x, float y, float w, float h, float opacity) {
     if (!g || !g->dc || !g->noise_brush || opacity <= 0.001f) return;
     g->noise_brush->SetOpacity(opacity);
     D2D1_RECT_F rc = { x, y, x + w, y + h };
     g->dc->FillRectangle(&rc, g->noise_brush);
 }
 
-extern "C" void gh_gfx_draw_soft_shadow(GhGfx *g, float x, float y, float w, float h, float r, float spread, float offset_y, float opacity) {
+extern "C" GH_GFX_API void gh_gfx_draw_soft_shadow(GhGfx *g, float x, float y, float w, float h, float r, float spread, float offset_y, float opacity) {
     if (!g || !g->dc || !g->solid_brush || opacity <= 0.005f) return;
     /* 4-layer soft concentric rounded shadow (fast GPU fill) */
     static const int LAYERS = 4;
@@ -1063,7 +1063,7 @@ static IDWriteTextFormat *get_cached_format(
     return fmt;
 }
 
-extern "C" void gh_gfx_draw_text(
+extern "C" GH_GFX_API void gh_gfx_draw_text(
     GhGfx *g,
     const char *utf8, size_t len,
     GhFontKind font_kind, float font_size,
@@ -1089,7 +1089,7 @@ extern "C" void gh_gfx_draw_text(
         DWRITE_MEASURING_MODE_NATURAL);
 }
 
-extern "C" GhTextMetrics gh_gfx_measure_text(
+extern "C" GH_GFX_API GhTextMetrics gh_gfx_measure_text(
     GhGfx *g,
     const char *utf8, size_t len,
     GhFontKind font_kind, float font_size,
@@ -1139,7 +1139,7 @@ static GhBitmap *wrap_d2d_bitmap(GhGfx *g, ID2D1Bitmap1 *bmp) {
     return out;
 }
 
-extern "C" GhBitmap *gh_gfx_begin_offscreen(GhGfx *g, uint32_t width, uint32_t height) {
+extern "C" GH_GFX_API GhBitmap *gh_gfx_begin_offscreen(GhGfx *g, uint32_t width, uint32_t height) {
     if (!g || !g->dc || g->in_frame || g->in_offscreen || width == 0 || height == 0) return nullptr;
 
     D2D1_BITMAP_PROPERTIES1 bp;
@@ -1168,7 +1168,7 @@ extern "C" GhBitmap *gh_gfx_begin_offscreen(GhGfx *g, uint32_t width, uint32_t h
     return out;
 }
 
-extern "C" int32_t gh_gfx_end_offscreen(GhGfx *g) {
+extern "C" GH_GFX_API int32_t gh_gfx_end_offscreen(GhGfx *g) {
     if (!g || !g->dc || !g->in_offscreen) return 0;
     g->in_offscreen = 0;
     HRESULT hr = g->dc->EndDraw();
@@ -1286,7 +1286,7 @@ static void extract_palette_from_wic(IWICImagingFactory *wic, IWICBitmapSource *
     out_pal[5] = hsv_to_argb(h1, 0.55f, 0.15f);                 /* ambient_c */
 }
 
-extern "C" GhBitmap *gh_gfx_decode_bitmap_file_with_palette(GhGfx *g, const char *path_utf8, uint32_t out_palette_6[6]) {
+extern "C" GH_GFX_API GhBitmap *gh_gfx_decode_bitmap_file_with_palette(GhGfx *g, const char *path_utf8, uint32_t out_palette_6[6]) {
     if (!g || !g->wic || !g->dc || !path_utf8 || path_utf8[0] == '\0') return nullptr;
     wchar_t wpath[1024];
     if (utf8_to_wide(path_utf8, strlen(path_utf8), wpath, 1024) <= 0) return nullptr;
@@ -1329,7 +1329,7 @@ extern "C" GhBitmap *gh_gfx_decode_bitmap_file_with_palette(GhGfx *g, const char
     return wrap_d2d_bitmap(g, bmp);
 }
 
-extern "C" GhBitmap *gh_gfx_decode_bitmap(GhGfx *g, const uint8_t *bytes, size_t len) {
+extern "C" GH_GFX_API GhBitmap *gh_gfx_decode_bitmap(GhGfx *g, const uint8_t *bytes, size_t len) {
     if (!g || !g->wic || !g->dc || !bytes || len == 0) return nullptr;
 
     IWICStream *stream = nullptr;
@@ -1374,14 +1374,14 @@ extern "C" GhBitmap *gh_gfx_decode_bitmap(GhGfx *g, const uint8_t *bytes, size_t
     return wrap_d2d_bitmap(g, bmp);
 }
 
-extern "C" void gh_gfx_destroy_bitmap(GhBitmap *bmp) {
+extern "C" GH_GFX_API void gh_gfx_destroy_bitmap(GhBitmap *bmp) {
     if (!bmp) return;
     safe_release(&bmp->brush);
     safe_release(&bmp->bmp);
     free(bmp);
 }
 
-extern "C" void gh_gfx_draw_bitmap_cover(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity) {
+extern "C" GH_GFX_API void gh_gfx_draw_bitmap_cover(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity) {
     if (!g || !g->dc || !bmp || !bmp->bmp || w <= 0.1f || h <= 0.1f || opacity <= 0.001f) return;
     /* Aspect-preserving center-crop (object-fit: cover, anchored slightly upper-center for hero framing) */
     float src_aspect = bmp->width / (bmp->height > 0.0f ? bmp->height : 1.0f);
@@ -1402,13 +1402,13 @@ extern "C" void gh_gfx_draw_bitmap_cover(GhGfx *g, GhBitmap *bmp, float x, float
     g->dc->DrawBitmap(bmp->bmp, &dst, opacity, D2D1_INTERPOLATION_MODE_LINEAR, &src, nullptr);
 }
 
-extern "C" void gh_gfx_draw_bitmap_stretch(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity) {
+extern "C" GH_GFX_API void gh_gfx_draw_bitmap_stretch(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity) {
     if (!g || !g->dc || !bmp || !bmp->bmp || w <= 0.1f || h <= 0.1f || opacity <= 0.001f) return;
     D2D1_RECT_F dst = { x, y, x + w, y + h };
     g->dc->DrawBitmap(bmp->bmp, &dst, opacity, D2D1_INTERPOLATION_MODE_LINEAR, nullptr, nullptr);
 }
 
-extern "C" void gh_gfx_fill_rounded_bitmap_cover(
+extern "C" GH_GFX_API void gh_gfx_fill_rounded_bitmap_cover(
     GhGfx *g, GhBitmap *bmp,
     float x, float y, float w, float h, float r,
     float zoom, float offset_x, float offset_y, float opacity

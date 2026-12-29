@@ -1,12 +1,16 @@
 const std = @import("std");
+const build_options = @import("build_options");
 
 const HMODULE = *opaque {};
 const FARPROC = *const anyopaque;
 
 extern "kernel32" fn LoadLibraryW(lpLibFileName: [*:0]const u16) callconv(.winapi) ?HMODULE;
+extern "kernel32" fn LoadLibraryExW(lpLibFileName: [*:0]const u16, hFile: ?*anyopaque, dwFlags: u32) callconv(.winapi) ?HMODULE;
 extern "kernel32" fn FreeLibrary(hLibModule: HMODULE) callconv(.winapi) i32;
 extern "kernel32" fn GetProcAddress(hModule: HMODULE, lpProcName: [*:0]const u8) callconv(.winapi) ?FARPROC;
 extern "kernel32" fn GetModuleFileNameW(hModule: ?HMODULE, lpFilename: [*]u16, nSize: u32) callconv(.winapi) u32;
+
+const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x00000008;
 
 pub const GH_ABI_VERSION: u32 = 2;
 pub const GH_OK: i32 = 0;
@@ -41,6 +45,7 @@ const FnPing = *const fn (i32, i32) callconv(.c) i32;
 const FnFreeString = *const fn (?[*:0]u8) callconv(.c) void;
 const FnInit = *const fn (?[*:0]const u8, ?[*:0]const u8, i32, *?[*:0]u8) callconv(.c) i32;
 const FnShutdown = *const fn () callconv(.c) void;
+const FnSetInt1 = *const fn (i32) callconv(.c) void;
 const FnInt0 = *const fn () callconv(.c) i32;
 const FnValidateSubpath = *const fn ([*:0]const u8, [*]u8, usize) callconv(.c) i32;
 const FnGetJson0 = *const fn (*?[*:0]u8, *?[*:0]u8) callconv(.c) i32;
@@ -50,6 +55,34 @@ const FnRun1 = *const fn ([*:0]const u8, *?[*:0]u8) callconv(.c) i32;
 const FnPreview = *const fn ([*:0]const u8, [*:0]const u8, *?[*:0]u8, *?[*:0]u8) callconv(.c) i32;
 const FnPatchOp = *const fn ([*:0]const u8, [*:0]const u8, ?*i32, ProgressCallback, ?*anyopaque, *?[*:0]u8, *?[*:0]u8) callconv(.c) i32;
 const FnPortableUpdate = *const fn ([*:0]const u8, ?*i32, *?[*:0]u8, *?[*:0]u8) callconv(.c) i32;
+
+const StaticCoreExterns = struct {
+    extern "c" fn gh_core_abi_version() u32;
+    extern "c" fn gh_core_version_string() [*:0]const u8;
+    extern "c" fn gh_core_ping(a: i32, b: i32) i32;
+    extern "c" fn gh_core_free_string(ptr: ?[*:0]u8) void;
+    extern "c" fn gh_core_init(app_data_override: ?[*:0]const u8, bundled_cfg: ?[*:0]const u8, force_json: i32, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_shutdown() void;
+    extern "c" fn gh_core_set_runtime_mode(is_portable: i32) void;
+    extern "c" fn gh_core_is_portable() i32;
+    extern "c" fn gh_core_storage_uses_sqlite() i32;
+    extern "c" fn gh_core_validate_subpath(input: [*:0]const u8, out_buf: [*]u8, out_cap: usize) i32;
+    extern "c" fn gh_core_get_games_json(out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_get_game_versions_json(slug: ?[*:0]const u8, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_get_patch_history_json(game_id: ?[*:0]const u8, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_set_game_dir(game_id: [*:0]const u8, dir: [*:0]const u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_get_game_dir(game_id: ?[*:0]const u8, out_dir: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_set_ui_state(key: [*:0]const u8, val: [*:0]const u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_get_ui_state(key: ?[*:0]const u8, out_val: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_preview_patch_targets_json(game_id: [*:0]const u8, game_exe: [*:0]const u8, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_install_patch_json(game_id: [*:0]const u8, game_exe: [*:0]const u8, cancel_flag: ?*i32, progress_cb: ProgressCallback, user_data: ?*anyopaque, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_uninstall_patch_json(game_id: [*:0]const u8, game_exe: [*:0]const u8, cancel_flag: ?*i32, progress_cb: ProgressCallback, user_data: ?*anyopaque, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_run_game(game_id: [*:0]const u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_run_steam(steam_id: [*:0]const u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_get_portable_update_info_json(cur_ver: ?[*:0]const u8, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_install_portable_update_json(cur_ver: [*:0]const u8, cancel_flag: ?*i32, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_fetch_cover_file(url: ?[*:0]const u8, out_path: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+};
 
 pub const OwnedCoreString = struct {
     ptr: [*:0]u8,
@@ -77,13 +110,14 @@ pub const CallResult = union(enum) {
 };
 
 pub const CoreApi = struct {
-    module: HMODULE,
+    module: ?HMODULE,
     abi_version_fn: FnAbiVersion,
     version_string_fn: FnVersionString,
     ping_fn: FnPing,
     free_string_fn: FnFreeString,
     init_fn: FnInit,
     shutdown_fn: FnShutdown,
+    set_runtime_mode_fn: FnSetInt1,
     is_portable_fn: FnInt0,
     storage_uses_sqlite_fn: FnInt0,
     validate_subpath_fn: FnValidateSubpath,
@@ -104,6 +138,41 @@ pub const CoreApi = struct {
     fetch_cover_file_fn: FnGetJson1,
 
     pub fn loadDefault() !CoreApi {
+        if (comptime build_options.static_core) {
+            const api = CoreApi{
+                .module = null,
+                .abi_version_fn = &StaticCoreExterns.gh_core_abi_version,
+                .version_string_fn = &StaticCoreExterns.gh_core_version_string,
+                .ping_fn = &StaticCoreExterns.gh_core_ping,
+                .free_string_fn = &StaticCoreExterns.gh_core_free_string,
+                .init_fn = &StaticCoreExterns.gh_core_init,
+                .shutdown_fn = &StaticCoreExterns.gh_core_shutdown,
+                .set_runtime_mode_fn = &StaticCoreExterns.gh_core_set_runtime_mode,
+                .is_portable_fn = &StaticCoreExterns.gh_core_is_portable,
+                .storage_uses_sqlite_fn = &StaticCoreExterns.gh_core_storage_uses_sqlite,
+                .validate_subpath_fn = &StaticCoreExterns.gh_core_validate_subpath,
+                .get_games_json_fn = &StaticCoreExterns.gh_core_get_games_json,
+                .get_game_versions_json_fn = &StaticCoreExterns.gh_core_get_game_versions_json,
+                .get_patch_history_json_fn = &StaticCoreExterns.gh_core_get_patch_history_json,
+                .set_game_dir_fn = &StaticCoreExterns.gh_core_set_game_dir,
+                .get_game_dir_fn = &StaticCoreExterns.gh_core_get_game_dir,
+                .set_ui_state_fn = &StaticCoreExterns.gh_core_set_ui_state,
+                .get_ui_state_fn = &StaticCoreExterns.gh_core_get_ui_state,
+                .preview_patch_targets_json_fn = &StaticCoreExterns.gh_core_preview_patch_targets_json,
+                .install_patch_json_fn = &StaticCoreExterns.gh_core_install_patch_json,
+                .uninstall_patch_json_fn = &StaticCoreExterns.gh_core_uninstall_patch_json,
+                .run_game_fn = &StaticCoreExterns.gh_core_run_game,
+                .run_steam_fn = &StaticCoreExterns.gh_core_run_steam,
+                .get_portable_update_info_json_fn = &StaticCoreExterns.gh_core_get_portable_update_info_json,
+                .install_portable_update_json_fn = &StaticCoreExterns.gh_core_install_portable_update_json,
+                .fetch_cover_file_fn = &StaticCoreExterns.gh_core_fetch_cover_file,
+            };
+            if (api.abi_version_fn() != GH_ABI_VERSION) {
+                return error.CoreAbiVersionMismatch;
+            }
+            return api;
+        }
+
         var exe_buf: [1024]u16 = undefined;
         const exe_len = GetModuleFileNameW(null, &exe_buf, exe_buf.len);
         if (exe_len > 0 and exe_len < exe_buf.len) {
@@ -121,12 +190,21 @@ pub const CoreApi = struct {
             }
         }
 
-        const fallback = std.unicode.utf8ToUtf16LeStringLiteral("zig-out\\bin\\gekkahima_core.dll");
-        return loadFromUtf16(fallback);
+        const dev_fallbacks = [_][*:0]const u16{
+            std.unicode.utf8ToUtf16LeStringLiteral("zig-out\\installed\\gekkahima_core.dll"),
+            std.unicode.utf8ToUtf16LeStringLiteral("zig-out\\portable\\gekkahima_core.dll"),
+            std.unicode.utf8ToUtf16LeStringLiteral("zig-out\\bin\\gekkahima_core.dll"),
+        };
+        for (dev_fallbacks) |fb| {
+            if (loadFromUtf16(fb)) |api| return api else |_| {}
+        }
+        return error.CoreDllLoadFailed;
     }
 
     pub fn loadFromUtf16(path_w: [*:0]const u16) !CoreApi {
-        const mod = LoadLibraryW(path_w) orelse return error.CoreDllLoadFailed;
+        const mod = LoadLibraryExW(path_w, null, LOAD_WITH_ALTERED_SEARCH_PATH) orelse
+            LoadLibraryW(path_w) orelse
+            return error.CoreDllLoadFailed;
         errdefer _ = FreeLibrary(mod);
 
         const api = CoreApi{
@@ -137,6 +215,7 @@ pub const CoreApi = struct {
             .free_string_fn = try lookup(FnFreeString, mod, "gh_core_free_string"),
             .init_fn = try lookup(FnInit, mod, "gh_core_init"),
             .shutdown_fn = try lookup(FnShutdown, mod, "gh_core_shutdown"),
+            .set_runtime_mode_fn = try lookup(FnSetInt1, mod, "gh_core_set_runtime_mode"),
             .is_portable_fn = try lookup(FnInt0, mod, "gh_core_is_portable"),
             .storage_uses_sqlite_fn = try lookup(FnInt0, mod, "gh_core_storage_uses_sqlite"),
             .validate_subpath_fn = try lookup(FnValidateSubpath, mod, "gh_core_validate_subpath"),
@@ -165,7 +244,10 @@ pub const CoreApi = struct {
 
     pub fn deinit(self: *CoreApi) void {
         self.shutdown_fn();
-        _ = FreeLibrary(self.module);
+        if (self.module) |m| {
+            _ = FreeLibrary(m);
+            self.module = null;
+        }
     }
 
     pub fn abiVersion(self: *const CoreApi) u32 {
@@ -209,6 +291,10 @@ pub const CoreApi = struct {
         }
         const msg = self.copyErr(err_ptr, err_buf);
         return if (msg.len > 0) msg else "Không thể khởi tạo lõi GekkaHimaCore.";
+    }
+
+    pub fn setRuntimeMode(self: *const CoreApi, is_portable: bool) void {
+        self.set_runtime_mode_fn(if (is_portable) 1 else 0);
     }
 
     pub fn isPortable(self: *const CoreApi) bool {
@@ -414,6 +500,11 @@ test "CoreApi loads FPC 3.2.4 gekkahima_core.dll ABI v2 and verifies storage rou
     try std.testing.expectEqualStrings("bak", std.mem.sliceTo(&buf, 0));
     try std.testing.expectEqual(GH_ERR_UNSAFE_PATH, core.validateSubpath("../escape", &buf));
     try std.testing.expectEqual(GH_ERR_UNSAFE_PATH, core.validateSubpath("C:drive", &buf));
+
+    core.setRuntimeMode(false);
+    try std.testing.expect(!core.isPortable());
+    core.setRuntimeMode(true);
+    try std.testing.expect(core.isPortable());
 
     const tmp_appdata = ".zig-cache\\zig-ffi-test-appdata";
     try core.initCore(tmp_appdata, null, false);

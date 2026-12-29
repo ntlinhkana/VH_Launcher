@@ -8,10 +8,12 @@ uses
   SysUtils, fpjson, jsonparser, gh_config, gh_zip;
 
 const
-  PUBLIC_RELEASES_OWNER = 'hian699';
-  PUBLIC_RELEASES_REPO  = 'GekkaHimaVH_Launcher';
-  PORTABLE_ZIP_SUFFIX   = '_x64-portable.zip';
-  PORTABLE_EXE_SUFFIX   = '_x64-portable.exe';
+  PUBLIC_RELEASES_OWNER    = 'hian699';
+  PUBLIC_RELEASES_REPO     = 'GekkaHimaVH_Launcher';
+  PORTABLE_ZIP_SUFFIX      = '_x64-portable.zip';
+  PORTABLE_EXE_SUFFIX      = '_x64-portable.exe';
+  SETUP_EXE_SUFFIX         = '_x64-setup.exe';
+  SETUP_EXE_FALLBACK_SUFFIX = '-setup.exe';
 
 type
   TClientGame = record
@@ -133,12 +135,21 @@ function GhApiGetLatestPatch(
 function GhClientGamesToJson(const Games: TClientGameArray): UTF8String;
 function GhGameVersionsToJson(const Versions: TGameVersionArray): UTF8String;
 
-// Portable updater (atomic paired .exe + gekkahima_core.dll swap)
+// Runtime mode & updater (installed silent Inno Setup OR atomic paired portable swap)
+procedure GhSetRuntimePortableMode(IsPortable: Boolean);
+function GhIsPortableRuntime: Boolean;
 function GhIsPortableExePath(const ExePath: UTF8String): Boolean;
 function GhCompareSemver(const A, B: UTF8String): Integer;
+function GhBuildAtomicSingleExeSwapScript(
+  const CurrentExe, NewExe, BackupExe: UTF8String;
+  LauncherPid: DWORD
+): UTF8String;
 function GhBuildAtomicPortableSwapScript(
   const CurrentExe, CurrentDll, NewExe, NewDll, BackupExe, BackupDll: UTF8String;
-  LauncherPid: DWORD
+  LauncherPid: DWORD;
+  const CurrentSqlite: UTF8String = '';
+  const NewSqlite: UTF8String = '';
+  const BackupSqlite: UTF8String = ''
 ): UTF8String;
 function GhGetPortableUpdateInfoJson(const CurrentVersion: UTF8String; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
 function GhInstallPortableUpdate(const CurrentVersion: UTF8String; CancelFlag: TGhCancelFlag; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
@@ -958,10 +969,29 @@ begin
   end;
 end;
 
+var
+  GHasExplicitRuntimeMode: Boolean = False;
+  GExplicitRuntimeIsPortable: Boolean = False;
+
+procedure GhSetRuntimePortableMode(IsPortable: Boolean);
+begin
+  GHasExplicitRuntimeMode := True;
+  GExplicitRuntimeIsPortable := IsPortable;
+end;
+
+function GhIsPortableRuntime: Boolean;
+begin
+  if GHasExplicitRuntimeMode then
+    Exit(GExplicitRuntimeIsPortable);
+  Result := GhIsPortableExePath(GhGetExePath);
+end;
+
 function GhIsPortableExePath(const ExePath: UTF8String): Boolean;
 var
   MarkerPath: UTF8String;
 begin
+  if GHasExplicitRuntimeMode then
+    Exit(GExplicitRuntimeIsPortable);
   if Pos('portable', LowerCase(GhFileName(ExePath))) > 0 then
     Exit(True);
   MarkerPath := GhJoinPath(GhParentDir(ExePath), 'portable.marker');
@@ -1011,11 +1041,75 @@ begin
   Result := StringReplace(String(S), '''', '''''', [rfReplaceAll]);
 end;
 
-function GhBuildAtomicPortableSwapScript(
-  const CurrentExe, CurrentDll, NewExe, NewDll, BackupExe, BackupDll: UTF8String;
+function GhBuildAtomicSingleExeSwapScript(
+  const CurrentExe, NewExe, BackupExe: UTF8String;
   LauncherPid: DWORD
 ): UTF8String;
 begin
+  Result :=
+    '$ErrorActionPreference = ''Stop''' + LineEnding +
+    '$currentExe = ''' + PsQuote(CurrentExe) + '''' + LineEnding +
+    '$newExe = ''' + PsQuote(NewExe) + '''' + LineEnding +
+    '$backupExe = ''' + PsQuote(BackupExe) + '''' + LineEnding +
+    '$launcherPid = ' + IntToStr(LauncherPid) + LineEnding +
+    'for ($i = 0; $i -lt 240; $i++) {' + LineEnding +
+    '  if (-not (Get-Process -Id $launcherPid -ErrorAction SilentlyContinue)) { break }' + LineEnding +
+    '  Start-Sleep -Milliseconds 500' + LineEnding +
+    '}' + LineEnding +
+    'for ($i = 0; $i -lt 120; $i++) {' + LineEnding +
+    '  try {' + LineEnding +
+    '    if (Test-Path -LiteralPath $backupExe) { Remove-Item -LiteralPath $backupExe -Force -ErrorAction SilentlyContinue }' + LineEnding +
+    '    if (Test-Path -LiteralPath $currentExe) { Move-Item -LiteralPath $currentExe -Destination $backupExe -Force }' + LineEnding +
+    '    Move-Item -LiteralPath $newExe -Destination $currentExe -Force' + LineEnding +
+    '    Start-Process -FilePath $currentExe -WorkingDirectory ([System.IO.Path]::GetDirectoryName($currentExe))' + LineEnding +
+    '    Start-Sleep -Seconds 2' + LineEnding +
+    '    if (Test-Path -LiteralPath $backupExe) { Remove-Item -LiteralPath $backupExe -Force -ErrorAction SilentlyContinue }' + LineEnding +
+    '    exit 0' + LineEnding +
+    '  } catch {' + LineEnding +
+    '    if ((-not (Test-Path -LiteralPath $currentExe)) -and (Test-Path -LiteralPath $backupExe)) { Move-Item -LiteralPath $backupExe -Destination $currentExe -Force -ErrorAction SilentlyContinue }' + LineEnding +
+    '    Start-Sleep -Milliseconds 500' + LineEnding +
+    '  }' + LineEnding +
+    '}' + LineEnding +
+    'exit 1' + LineEnding;
+end;
+
+function GhBuildAtomicPortableSwapScript(
+  const CurrentExe, CurrentDll, NewExe, NewDll, BackupExe, BackupDll: UTF8String;
+  LauncherPid: DWORD;
+  const CurrentSqlite, NewSqlite, BackupSqlite: UTF8String
+): UTF8String;
+var
+  HasSqlite: Boolean;
+  SqliteVars, SqliteClean, SqliteBackup, SqliteMove, SqlitePostClean, SqliteRollback: UTF8String;
+begin
+  HasSqlite := (CurrentSqlite <> '') and (NewSqlite <> '') and (BackupSqlite <> '');
+  if HasSqlite then
+  begin
+    SqliteVars :=
+      '$currentSqlite = ''' + PsQuote(CurrentSqlite) + '''' + LineEnding +
+      '$newSqlite = ''' + PsQuote(NewSqlite) + '''' + LineEnding +
+      '$backupSqlite = ''' + PsQuote(BackupSqlite) + '''' + LineEnding;
+    SqliteClean :=
+      '    if (Test-Path -LiteralPath $backupSqlite) { Remove-Item -LiteralPath $backupSqlite -Force -ErrorAction SilentlyContinue }' + LineEnding;
+    SqliteBackup :=
+      '    if (Test-Path -LiteralPath $currentSqlite) { Move-Item -LiteralPath $currentSqlite -Destination $backupSqlite -Force }' + LineEnding;
+    SqliteMove :=
+      '    Move-Item -LiteralPath $newSqlite -Destination $currentSqlite -Force' + LineEnding;
+    SqlitePostClean :=
+      '    if (Test-Path -LiteralPath $backupSqlite) { Remove-Item -LiteralPath $backupSqlite -Force -ErrorAction SilentlyContinue }' + LineEnding;
+    SqliteRollback :=
+      '    if ((-not (Test-Path -LiteralPath $currentSqlite)) -and (Test-Path -LiteralPath $backupSqlite)) { Move-Item -LiteralPath $backupSqlite -Destination $currentSqlite -Force -ErrorAction SilentlyContinue }' + LineEnding;
+  end
+  else
+  begin
+    SqliteVars := '';
+    SqliteClean := '';
+    SqliteBackup := '';
+    SqliteMove := '';
+    SqlitePostClean := '';
+    SqliteRollback := '';
+  end;
+
   Result :=
     '$ErrorActionPreference = ''Stop''' + LineEnding +
     '$currentExe = ''' + PsQuote(CurrentExe) + '''' + LineEnding +
@@ -1024,6 +1118,7 @@ begin
     '$newDll = ''' + PsQuote(NewDll) + '''' + LineEnding +
     '$backupExe = ''' + PsQuote(BackupExe) + '''' + LineEnding +
     '$backupDll = ''' + PsQuote(BackupDll) + '''' + LineEnding +
+    SqliteVars +
     '$launcherPid = ' + IntToStr(LauncherPid) + LineEnding +
     'for ($i = 0; $i -lt 240; $i++) {' + LineEnding +
     '  if (-not (Get-Process -Id $launcherPid -ErrorAction SilentlyContinue)) { break }' + LineEnding +
@@ -1033,18 +1128,23 @@ begin
     '  try {' + LineEnding +
     '    if (Test-Path -LiteralPath $backupExe) { Remove-Item -LiteralPath $backupExe -Force -ErrorAction SilentlyContinue }' + LineEnding +
     '    if (Test-Path -LiteralPath $backupDll) { Remove-Item -LiteralPath $backupDll -Force -ErrorAction SilentlyContinue }' + LineEnding +
+    SqliteClean +
     '    if (Test-Path -LiteralPath $currentExe) { Move-Item -LiteralPath $currentExe -Destination $backupExe -Force }' + LineEnding +
     '    if (Test-Path -LiteralPath $currentDll) { Move-Item -LiteralPath $currentDll -Destination $backupDll -Force }' + LineEnding +
+    SqliteBackup +
     '    Move-Item -LiteralPath $newExe -Destination $currentExe -Force' + LineEnding +
     '    Move-Item -LiteralPath $newDll -Destination $currentDll -Force' + LineEnding +
+    SqliteMove +
     '    Start-Process -FilePath $currentExe -WorkingDirectory ([System.IO.Path]::GetDirectoryName($currentExe))' + LineEnding +
     '    Start-Sleep -Seconds 2' + LineEnding +
     '    if (Test-Path -LiteralPath $backupExe) { Remove-Item -LiteralPath $backupExe -Force -ErrorAction SilentlyContinue }' + LineEnding +
     '    if (Test-Path -LiteralPath $backupDll) { Remove-Item -LiteralPath $backupDll -Force -ErrorAction SilentlyContinue }' + LineEnding +
+    SqlitePostClean +
     '    exit 0' + LineEnding +
     '  } catch {' + LineEnding +
     '    if ((-not (Test-Path -LiteralPath $currentExe)) -and (Test-Path -LiteralPath $backupExe)) { Move-Item -LiteralPath $backupExe -Destination $currentExe -Force -ErrorAction SilentlyContinue }' + LineEnding +
     '    if ((-not (Test-Path -LiteralPath $currentDll)) -and (Test-Path -LiteralPath $backupDll)) { Move-Item -LiteralPath $backupDll -Destination $currentDll -Force -ErrorAction SilentlyContinue }' + LineEnding +
+    SqliteRollback +
     '    Start-Sleep -Milliseconds 500' + LineEnding +
     '  }' + LineEnding +
     '}' + LineEnding +
@@ -1101,19 +1201,49 @@ begin
   Result := nil;
   Arr := ReleaseObj.Find('assets') as TJSONArray;
   if Arr = nil then Exit;
-  // Prefer paired atomic portable zip (contains gekkahima_launcher.exe + gekkahima_core.dll)
+  // Prefer true single-file portable executable (*_x64-portable.exe), with legacy *_x64-portable.zip fallback
   for I := 0 to Arr.Count - 1 do
   begin
     Item := Arr.Objects[I];
     NameLower := LowerCase(JStr(Item, 'name'));
-    if Copy(NameLower, Length(NameLower) - Length(PORTABLE_ZIP_SUFFIX) + 1, Length(PORTABLE_ZIP_SUFFIX)) = PORTABLE_ZIP_SUFFIX then
+    if (Length(NameLower) >= Length(PORTABLE_EXE_SUFFIX)) and
+       (Copy(NameLower, Length(NameLower) - Length(PORTABLE_EXE_SUFFIX) + 1, Length(PORTABLE_EXE_SUFFIX)) = PORTABLE_EXE_SUFFIX) then
       Exit(Item);
   end;
   for I := 0 to Arr.Count - 1 do
   begin
     Item := Arr.Objects[I];
     NameLower := LowerCase(JStr(Item, 'name'));
-    if Copy(NameLower, Length(NameLower) - Length(PORTABLE_EXE_SUFFIX) + 1, Length(PORTABLE_EXE_SUFFIX)) = PORTABLE_EXE_SUFFIX then
+    if (Length(NameLower) >= Length(PORTABLE_ZIP_SUFFIX)) and
+       (Copy(NameLower, Length(NameLower) - Length(PORTABLE_ZIP_SUFFIX) + 1, Length(PORTABLE_ZIP_SUFFIX)) = PORTABLE_ZIP_SUFFIX) then
+      Exit(Item);
+  end;
+end;
+
+function FindInstallerAsset(ReleaseObj: TJSONObject): TJSONObject;
+var
+  Arr: TJSONArray;
+  I: Integer;
+  Item: TJSONObject;
+  NameLower: UTF8String;
+begin
+  Result := nil;
+  Arr := ReleaseObj.Find('assets') as TJSONArray;
+  if Arr = nil then Exit;
+  for I := 0 to Arr.Count - 1 do
+  begin
+    Item := Arr.Objects[I];
+    NameLower := LowerCase(JStr(Item, 'name'));
+    if (Length(NameLower) >= Length(SETUP_EXE_SUFFIX)) and
+       (Copy(NameLower, Length(NameLower) - Length(SETUP_EXE_SUFFIX) + 1, Length(SETUP_EXE_SUFFIX)) = SETUP_EXE_SUFFIX) then
+      Exit(Item);
+  end;
+  for I := 0 to Arr.Count - 1 do
+  begin
+    Item := Arr.Objects[I];
+    NameLower := LowerCase(JStr(Item, 'name'));
+    if (Length(NameLower) >= Length(SETUP_EXE_FALLBACK_SUFFIX)) and
+       (Copy(NameLower, Length(NameLower) - Length(SETUP_EXE_FALLBACK_SUFFIX) + 1, Length(SETUP_EXE_FALLBACK_SUFFIX)) = SETUP_EXE_FALLBACK_SUFFIX) then
       Exit(Item);
   end;
 end;
@@ -1121,27 +1251,30 @@ end;
 function GhGetPortableUpdateInfoJson(const CurrentVersion: UTF8String; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
 var
   RelObj, AssetObj, OutObj, AssetOut: TJSONObject;
-  ExePath, RuntimeMode, TagName, LatestVer, HtmlUrl: UTF8String;
+  RuntimeMode, TagName, LatestVer, HtmlUrl: UTF8String;
   IsPortable, Avail: Boolean;
 begin
   OutJson := '';
   ErrMsg := '';
-  ExePath := GhGetExePath;
-  IsPortable := GhIsPortableExePath(ExePath);
+  IsPortable := GhIsPortableRuntime;
   if IsPortable then RuntimeMode := 'portable' else RuntimeMode := 'installed';
 
   if not FetchGithubLatestReleaseJson(RelObj, ErrMsg) then Exit(False);
   try
     TagName := JStr(RelObj, 'tag_name');
     LatestVer := NormalizeVer(TagName);
-    AssetObj := FindPortableAsset(RelObj);
-    Avail := IsPortable and (AssetObj <> nil) and (GhCompareSemver(LatestVer, CurrentVersion) > 0);
+    if IsPortable then
+      AssetObj := FindPortableAsset(RelObj)
+    else
+      AssetObj := FindInstallerAsset(RelObj);
+    Avail := (AssetObj <> nil) and (GhCompareSemver(LatestVer, CurrentVersion) > 0);
     HtmlUrl := Trim(JStr(RelObj, 'html_url'));
     if HtmlUrl = '' then
       HtmlUrl := 'https://github.com/' + PUBLIC_RELEASES_OWNER + '/' + PUBLIC_RELEASES_REPO + '/releases/latest';
 
     OutObj := TJSONObject.Create;
     try
+      OutObj.Add('currentVersion', String(NormalizeVer(CurrentVersion)));
       OutObj.Add('updateAvailable', Avail);
       OutObj.Add('latestVersion', String(LatestVer));
       OutObj.Add('releaseNotes', String(JStr(RelObj, 'body')));
@@ -1170,13 +1303,13 @@ end;
 
 function GhInstallPortableUpdate(const CurrentVersion: UTF8String; CancelFlag: TGhCancelFlag; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
 var
-  ExePath, ExeDir, CurrentDll, TempRoot, ExtractDir, ContentRoot: UTF8String;
+  ExePath, ExeDir, CurrentDll, CurrentSqlite, TempRoot, ExtractDir, ContentRoot: UTF8String;
   AssetName, AssetUrl, DigestStr, ExpectedSha, ActualSha: UTF8String;
-  NewExe, NewDll, BackupExe, BackupDll, ScriptPath, ScriptContent: UTF8String;
+  NewExe, NewDll, NewSqlite, BackupExe, BackupDll, BackupSqlite, SetupPath, ScriptPath, ScriptContent: UTF8String;
   RelObj, AssetObj, OutObj: TJSONObject;
   ReqEmpty, AssetBytes, ScriptBytes: TBytes;
   StatusCode: DWORD;
-  WasCancelled, IsLocked: Boolean;
+  WasCancelled, IsLocked, IsPortable: Boolean;
   SI: TStartupInfoW;
   PI: TProcessInformation;
   CmdLineW: UnicodeString;
@@ -1184,24 +1317,86 @@ begin
   OutJson := '';
   ErrMsg := '';
   ExePath := GhGetExePath;
-  if not GhIsPortableExePath(ExePath) then
-  begin
-    ErrMsg := 'Launcher hiện tại không phải bản portable để tự thay thế đồng bộ .exe + .dll.';
-    Exit(False);
-  end;
+  IsPortable := GhIsPortableRuntime;
 
   if not FetchGithubLatestReleaseJson(RelObj, ErrMsg) then Exit(False);
   try
     if GhCompareSemver(JStr(RelObj, 'tag_name'), CurrentVersion) <= 0 then
     begin
-      ErrMsg := 'Bạn đang dùng bản portable mới nhất rồi.';
+      ErrMsg := 'Bạn đang dùng phiên bản mới nhất rồi.';
       Exit(False);
     end;
 
+    if not IsPortable then
+    begin
+      // Installed mode: download Inno Setup x64 installer and launch silent atomic upgrade
+      AssetObj := FindInstallerAsset(RelObj);
+      if AssetObj = nil then
+      begin
+        ErrMsg := 'Không tìm thấy gói cài đặt Inno Setup (*-setup.exe) trong release mới nhất.';
+        Exit(False);
+      end;
+      AssetName := JStr(AssetObj, 'name');
+      AssetUrl := JStr(AssetObj, 'browser_download_url');
+      DigestStr := JStr(AssetObj, 'digest');
+
+      SetLength(ReqEmpty, 0);
+      if not GhHttpRequest('GET', AssetUrl, '', '', ReqEmpty, CancelFlag, nil, nil, StatusCode, AssetBytes, ErrMsg, WasCancelled) then
+        Exit(False);
+      if (StatusCode < 200) or (StatusCode >= 300) then
+      begin
+        ErrMsg := 'Không tải được trình cài đặt mới: HTTP ' + IntToStr(StatusCode);
+        Exit(False);
+      end;
+
+      if Pos('sha256:', DigestStr) = 1 then
+      begin
+        ExpectedSha := Copy(DigestStr, 8, Length(DigestStr));
+        if not GhSha256Hex(AssetBytes, ActualSha, ErrMsg) then Exit(False);
+        if LowerCase(ActualSha) <> LowerCase(ExpectedSha) then
+        begin
+          ErrMsg := 'Checksum trình cài đặt không khớp: expected "' + ExpectedSha + '", got "' + ActualSha + '"';
+          Exit(False);
+        end;
+      end;
+
+      if not GhCreateTempSubdir('gekkahima-setup-update', TempRoot, ErrMsg) then Exit(False);
+      SetupPath := GhJoinPath(TempRoot, GhFileName(AssetName));
+      if not GhWriteAllBytes(SetupPath, AssetBytes, ErrMsg, IsLocked) then Exit(False);
+
+      FillChar(SI, SizeOf(SI), 0);
+      FillChar(PI, SizeOf(PI), 0);
+      SI.cb := SizeOf(SI);
+      if Pos('program files', LowerCase(ExePath)) > 0 then
+        CmdLineW := Utf8ToWide('"' + SetupPath + '" /VERYSILENT /NORESTART /ALLUSERS /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS')
+      else
+        CmdLineW := Utf8ToWide('"' + SetupPath + '" /VERYSILENT /NORESTART /CURRENTUSER /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS');
+      if not CreateProcessW(nil, PWideChar(CmdLineW), nil, nil, False, 0, nil, nil, SI, PI) then
+      begin
+        ErrMsg := 'Không khởi chạy được trình cài đặt cập nhật (os error ' + IntToStr(GetLastError) + ')';
+        Exit(False);
+      end;
+      CloseHandle(PI.hThread);
+      CloseHandle(PI.hProcess);
+
+      OutObj := TJSONObject.Create;
+      try
+        OutObj.Add('localPath', String(SetupPath));
+        OutObj.Add('fileName', String(AssetName));
+        OutObj.Add('runtimeMode', 'installed');
+        OutJson := UTF8String(OutObj.AsJSON);
+        Result := True;
+      finally
+        OutObj.Free;
+      end;
+      Exit;
+    end;
+
+    // Portable mode: single-file *_x64-portable.exe atomic self-swap (or legacy *_x64-portable.zip fallback)
     AssetObj := FindPortableAsset(RelObj);
     if AssetObj = nil then
     begin
-      ErrMsg := 'Không tìm thấy gói portable paired (.zip) trong release mới nhất.';
+      ErrMsg := 'Không tìm thấy bản portable (*_x64-portable.exe hoặc *_x64-portable.zip) trong release mới nhất.';
       Exit(False);
     end;
 
@@ -1209,18 +1404,12 @@ begin
     AssetUrl := JStr(AssetObj, 'browser_download_url');
     DigestStr := JStr(AssetObj, 'digest');
 
-    if Copy(LowerCase(AssetName), Length(AssetName) - 3, 4) <> '.zip' then
-    begin
-      ErrMsg := 'Bản phát hành portable phải là gói .zip chứa đồng bộ cả .exe và gekkahima_core.dll để tránh lệch ABI.';
-      Exit(False);
-    end;
-
     SetLength(ReqEmpty, 0);
     if not GhHttpRequest('GET', AssetUrl, '', '', ReqEmpty, CancelFlag, nil, nil, StatusCode, AssetBytes, ErrMsg, WasCancelled) then
       Exit(False);
     if (StatusCode < 200) or (StatusCode >= 300) then
     begin
-      ErrMsg := 'Không tải được gói portable mới: HTTP ' + IntToStr(StatusCode);
+      ErrMsg := 'Không tải được bản portable mới: HTTP ' + IntToStr(StatusCode);
       Exit(False);
     end;
 
@@ -1230,35 +1419,69 @@ begin
       if not GhSha256Hex(AssetBytes, ActualSha, ErrMsg) then Exit(False);
       if LowerCase(ActualSha) <> LowerCase(ExpectedSha) then
       begin
-        ErrMsg := 'Checksum gói portable không khớp: expected "' + ExpectedSha + '", got "' + ActualSha + '"';
+        ErrMsg := 'Checksum bản portable không khớp: expected "' + ExpectedSha + '", got "' + ActualSha + '"';
         Exit(False);
       end;
     end;
 
     if not GhCreateTempSubdir('gekkahima-portable-update', TempRoot, ErrMsg) then Exit(False);
-    ExtractDir := GhJoinPath(TempRoot, 'pkg');
-    if not GhExtractZipBytesSafe(AssetBytes, ExtractDir, CancelFlag, nil, nil, ErrMsg, WasCancelled) then
-      Exit(False);
-    if not GhResolvePackageContentRoot(ExtractDir, ContentRoot, ErrMsg) then Exit(False);
+    BackupExe := ExePath + '.old';
 
-    NewExe := GhJoinPath(ContentRoot, 'gekkahima_launcher.exe');
-    if not GhFileExists(NewExe) then
-      NewExe := GhJoinPath(ContentRoot, GhFileName(ExePath));
-    NewDll := GhJoinPath(ContentRoot, 'gekkahima_core.dll');
-
-    if (not GhFileExists(NewExe)) or (not GhFileExists(NewDll)) then
+    if Copy(LowerCase(AssetName), Length(AssetName) - 3, 4) = '.exe' then
     begin
-      ErrMsg := 'Gói portable .zip thiếu gekkahima_launcher.exe hoặc gekkahima_core.dll — đã hủy để đảm bảo tính đồng bộ.';
+      NewExe := GhJoinPath(TempRoot, GhFileName(AssetName));
+      if not GhWriteAllBytes(NewExe, AssetBytes, ErrMsg, IsLocked) then Exit(False);
+      ScriptPath := GhJoinPath(TempRoot, 'swap-portable-exe.ps1');
+      ScriptContent := GhBuildAtomicSingleExeSwapScript(ExePath, NewExe, BackupExe, GetCurrentProcessId);
+    end
+    else if Copy(LowerCase(AssetName), Length(AssetName) - 3, 4) = '.zip' then
+    begin
+      ExtractDir := GhJoinPath(TempRoot, 'pkg');
+      if not GhExtractZipBytesSafe(AssetBytes, ExtractDir, CancelFlag, nil, nil, ErrMsg, WasCancelled) then
+        Exit(False);
+      if not GhResolvePackageContentRoot(ExtractDir, ContentRoot, ErrMsg) then Exit(False);
+
+      NewExe := GhJoinPath(ContentRoot, GhFileName(ExePath));
+      if not GhFileExists(NewExe) then
+        NewExe := GhJoinPath(ContentRoot, 'GekkaHimaLauncher.exe');
+      if not GhFileExists(NewExe) then
+        NewExe := GhJoinPath(ContentRoot, 'gekkahima_launcher.exe');
+      NewDll := GhJoinPath(ContentRoot, 'gekkahima_core.dll');
+
+      if (not GhFileExists(NewExe)) or (not GhFileExists(NewDll)) then
+      begin
+        ErrMsg := 'Gói portable .zip thiếu tệp .exe hoặc gekkahima_core.dll — đã hủy để đảm bảo tính đồng bộ.';
+        Exit(False);
+      end;
+
+      ExeDir := GhParentDir(ExePath);
+      CurrentDll := GhJoinPath(ExeDir, 'gekkahima_core.dll');
+      BackupDll := CurrentDll + '.old';
+
+      NewSqlite := GhJoinPath(ContentRoot, 'sqlite3.dll');
+      if GhFileExists(NewSqlite) then
+      begin
+        CurrentSqlite := GhJoinPath(ExeDir, 'sqlite3.dll');
+        BackupSqlite := CurrentSqlite + '.old';
+      end
+      else
+      begin
+        CurrentSqlite := '';
+        NewSqlite := '';
+        BackupSqlite := '';
+      end;
+
+      ScriptPath := GhJoinPath(TempRoot, 'swap-portable-update.ps1');
+      ScriptContent := GhBuildAtomicPortableSwapScript(
+        ExePath, CurrentDll, NewExe, NewDll, BackupExe, BackupDll, GetCurrentProcessId,
+        CurrentSqlite, NewSqlite, BackupSqlite
+      );
+    end
+    else
+    begin
+      ErrMsg := 'Định dạng gói cập nhật portable không hợp lệ: ' + AssetName;
       Exit(False);
     end;
-
-    ExeDir := GhParentDir(ExePath);
-    CurrentDll := GhJoinPath(ExeDir, 'gekkahima_core.dll');
-    BackupExe := ExePath + '.old';
-    BackupDll := CurrentDll + '.old';
-
-    ScriptPath := GhJoinPath(TempRoot, 'swap-portable-update.ps1');
-    ScriptContent := GhBuildAtomicPortableSwapScript(ExePath, CurrentDll, NewExe, NewDll, BackupExe, BackupDll, GetCurrentProcessId);
     SetLength(ScriptBytes, Length(ScriptContent));
     Move(ScriptContent[1], ScriptBytes[0], Length(ScriptContent));
     if not GhWriteAllBytes(ScriptPath, ScriptBytes, ErrMsg, IsLocked) then Exit(False);
@@ -1279,6 +1502,7 @@ begin
     try
       OutObj.Add('localPath', String(NewExe));
       OutObj.Add('fileName', String(AssetName));
+      OutObj.Add('runtimeMode', 'portable');
       OutJson := UTF8String(OutObj.AsJSON);
       Result := True;
     finally

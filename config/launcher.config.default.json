@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0",
+  "release": {
+    "owner": "hian699",
+    "repo": "GekkaHimaVH_Launcher"
+  },
+  "apiBaseUrl": "https://api.gekkahima.com",
+  "apiSecret": "",
+  "downloadServers": [
+    {
+      "name": "Primary Patch Server",
+      "baseUrl": "https://raw.githubusercontent.com/GekkaHima/patch-manifests/main",
+      "enabled": true
+    },
+    {
+      "name": "Backup Patch Server",
+      "baseUrl": "https://example-mirror.gekkahima.org/patches",
+      "enabled": false
+    }
+  ],
+  "engineProfiles": [],
+  "games": []
+}

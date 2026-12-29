@@ -1,11 +1,12 @@
 .zig-cache/
 zig-out/
+zig-pkg/
 dist/
 core/out/
 core/tests/
 ui/tests.zig
 ui-preview/
-config/
+config/launcher.config.json
 *.ppu
 *.o
 *.or

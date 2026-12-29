@@ -39,7 +39,7 @@ type
     FLibHandle: THandle;
     FDb: Pointer;
 
-    function TryLoadWinSqlite(out ErrMsg: UTF8String): Boolean;
+    function TryLoadSqlite(out ErrMsg: UTF8String): Boolean;
     function SqlExec(const Sql: UTF8String; out ErrMsg: UTF8String): Boolean;
     function LoadJsonState(out ErrMsg: UTF8String): Pointer; // returns TJSONObject
     function SaveJsonState(RootObj: Pointer; out ErrMsg: UTF8String): Boolean;
@@ -91,6 +91,8 @@ const
   SQLITE_ROW = 100;
   SQLITE_DONE = 101;
   SQLITE_TRANSIENT = Pointer(-1);
+  GH_LOAD_WITH_ALTERED_SEARCH_PATH = $00000008;
+  GH_LOAD_LIBRARY_SEARCH_SYSTEM32  = $00000800;
 
 type
   TSqliteOpen = function(filename: PAnsiChar; out ppDb: Pointer): Integer; cdecl;
@@ -118,6 +120,20 @@ var
   fn_sqlite3_column_text: TSqliteColumnText = nil;
   fn_sqlite3_errmsg: TSqliteErrMsg = nil;
 
+{$IFDEF GH_STATIC_SQLITE}
+function sqlite3_open(filename: PAnsiChar; out ppDb: Pointer): Integer; cdecl; external;
+function sqlite3_close(db: Pointer): Integer; cdecl; external;
+function sqlite3_exec(db: Pointer; sql: PAnsiChar; cb: Pointer; arg: Pointer; errmsg: PPAnsiChar): Integer; cdecl; external;
+procedure sqlite3_free(p: Pointer); cdecl; external;
+function sqlite3_prepare_v2(db: Pointer; zSql: PAnsiChar; nByte: Integer; out ppStmt: Pointer; pzTail: PPAnsiChar): Integer; cdecl; external;
+function sqlite3_step(stmt: Pointer): Integer; cdecl; external;
+function sqlite3_finalize(stmt: Pointer): Integer; cdecl; external;
+function sqlite3_bind_text(stmt: Pointer; idx: Integer; txt: PAnsiChar; n: Integer; dtor: Pointer): Integer; cdecl; external;
+function sqlite3_column_int64(stmt: Pointer; col: Integer): Int64; cdecl; external;
+function sqlite3_column_text(stmt: Pointer; col: Integer): PAnsiChar; cdecl; external;
+function sqlite3_errmsg(db: Pointer): PAnsiChar; cdecl; external;
+{$ENDIF}
+
 function ColUtf8(Stmt: Pointer; Col: Integer): UTF8String;
 var
   P: PAnsiChar;
@@ -144,13 +160,58 @@ begin
   inherited Destroy;
 end;
 
-function TGhStorage.TryLoadWinSqlite(out ErrMsg: UTF8String): Boolean;
+function TGhStorage.TryLoadSqlite(out ErrMsg: UTF8String): Boolean;
+{$IFNDEF GH_STATIC_SQLITE}
+  function TryLoadPath(const FullPathUtf8: UTF8String): THandle;
+  var
+    PathW: UnicodeString;
+  begin
+    Result := 0;
+    if (FullPathUtf8 = '') or (not GhFileExists(FullPathUtf8)) then Exit;
+    PathW := Utf8ToWide(FullPathUtf8);
+    if PathW = '' then Exit;
+    Result := LoadLibraryExW(PWideChar(PathW), 0, GH_LOAD_WITH_ALTERED_SEARCH_PATH);
+  end;
+var
+  ExeDir, ModDir: UTF8String;
+{$ENDIF}
 begin
   ErrMsg := '';
   if FForceJsonFallback then
     Exit(False);
 
-  FLibHandle := LoadLibraryW('winsqlite3.dll');
+{$IFDEF GH_STATIC_SQLITE}
+  FLibHandle := 0;
+  fn_sqlite3_open := @sqlite3_open;
+  fn_sqlite3_close := @sqlite3_close;
+  fn_sqlite3_exec := @sqlite3_exec;
+  fn_sqlite3_free := @sqlite3_free;
+  fn_sqlite3_prepare_v2 := @sqlite3_prepare_v2;
+  fn_sqlite3_step := @sqlite3_step;
+  fn_sqlite3_finalize := @sqlite3_finalize;
+  fn_sqlite3_bind_text := @sqlite3_bind_text;
+  fn_sqlite3_column_int64 := @sqlite3_column_int64;
+  fn_sqlite3_column_text := @sqlite3_column_text;
+  fn_sqlite3_errmsg := @sqlite3_errmsg;
+  Result := True;
+{$ELSE}
+  FLibHandle := 0;
+  // 1. Explicitly load bundled sqlite3.dll beside the executable or core DLL only (never CWD or PATH).
+  ExeDir := GhParentDir(GhGetExePath);
+  if ExeDir <> '' then
+    FLibHandle := TryLoadPath(GhJoinPath(ExeDir, 'sqlite3.dll'));
+
+  if FLibHandle = 0 then
+  begin
+    ModDir := GhGetModuleDir;
+    if (ModDir <> '') and (ModDir <> ExeDir) then
+      FLibHandle := TryLoadPath(GhJoinPath(ModDir, 'sqlite3.dll'));
+  end;
+
+  // 2. Safe fallback strictly from Windows System32 (never untrusted CWD or PATH).
+  if FLibHandle = 0 then
+    FLibHandle := LoadLibraryExW('winsqlite3.dll', 0, GH_LOAD_LIBRARY_SEARCH_SYSTEM32);
+
   if FLibHandle = 0 then
     Exit(False);
 
@@ -177,6 +238,7 @@ begin
     Exit(False);
   end;
   Result := True;
+{$ENDIF}
 end;
 
 function TGhStorage.SqlExec(const Sql: UTF8String; out ErrMsg: UTF8String): Boolean;
@@ -240,11 +302,13 @@ begin
   if not GhCreateDirTree(FAppDataDir, ErrMsg) then
     Exit(False);
 
-  if TryLoadWinSqlite(ErrMsg) then
+  if TryLoadSqlite(ErrMsg) then
   begin
     RC := fn_sqlite3_open(PAnsiChar(FDbPath), FDb);
     if RC = SQLITE_OK then
     begin
+      SqlExec('PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;', ErrMsg);
+      ErrMsg := '';
       if SqlExec(SCHEMA_SQL, ErrMsg) then
       begin
         FUsingSqlite := True;
@@ -253,8 +317,11 @@ begin
       fn_sqlite3_close(FDb);
       FDb := nil;
     end;
-    FreeLibrary(FLibHandle);
-    FLibHandle := 0;
+    if FLibHandle <> 0 then
+    begin
+      FreeLibrary(FLibHandle);
+      FLibHandle := 0;
+    end;
   end;
 
   // Transparent JSON fallback when winsqlite3.dll is absent or forced off
@@ -286,8 +353,11 @@ begin
   end;
   if FLibHandle <> 0 then
   begin
-    FreeLibrary(FLibHandle);
-    FLibHandle := 0;
+    if FLibHandle <> 0 then
+    begin
+      FreeLibrary(FLibHandle);
+      FLibHandle := 0;
+    end;
   end;
   FUsingSqlite := False;
 end;
