@@ -59,15 +59,18 @@ pub fn build(b: *std.Build) void {
         "Directory containing fpc.cfg",
     ) orelse "C:\\FPC\\3.2.4\\bin\\i386-win32";
 
-    // 1. Build Lua 5.5.1 as a static C library compiled by Zig.
+    // 1. Build Lua 5.5.1 as a static C library fetched via build.zig.zon.
+    const lua_dep = b.dependency("lua", .{});
+    const lua_src = lua_dep.path("src");
+
     const lua_mod = b.createModule(.{
         .target = target,
         .optimize = optimize,
         .link_libc = true,
     });
-    lua_mod.addIncludePath(b.path("vendor/lua/src"));
+    lua_mod.addIncludePath(lua_src);
     lua_mod.addCSourceFiles(.{
-        .root = b.path("vendor/lua/src"),
+        .root = lua_src,
         .files = &lua_c_sources,
         .flags = &.{
             "-std=c99",

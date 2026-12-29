@@ -1,0 +1,20 @@
+.{
+    .name = .gekkahima_launcher,
+    .version = "0.1.6",
+    .minimum_zig_version = "0.17.1",
+    .fingerprint = 0xff0c12830a7d4081,
+    .dependencies = .{
+        .lua = .{
+            .url = "https://www.lua.org/ftp/lua-5.5.1.tar.gz",
+            .hash = "N-V-__8AAPqeFQDipy0CdI6MKBmwYYarybBTO3IIJPrSzH_w",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "ui",
+        "themes",
+        "core",
+        "assets",
+    },
+}
