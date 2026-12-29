@@ -74,7 +74,7 @@ void     gh_gfx_push_rounded_clip(GhGfx *g, float x, float y, float w, float h, 
 void     gh_gfx_pop_rounded_clip(GhGfx *g);
 void     gh_gfx_push_opacity(GhGfx *g, float opacity);
 void     gh_gfx_pop_opacity(GhGfx *g);
-void     gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float w, float h, float solid_until_frac);
+void     gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float w, float h, float solid_until_frac, float bottom_alpha);
 void     gh_gfx_pop_fade_mask(GhGfx *g);
 
 /* Primitives */

@@ -79,7 +79,7 @@ extern "c" fn gh_gfx_push_rounded_clip(g: *GhGfx, x: f32, y: f32, w: f32, h: f32
 extern "c" fn gh_gfx_pop_rounded_clip(g: *GhGfx) void;
 extern "c" fn gh_gfx_push_opacity(g: *GhGfx, opacity: f32) void;
 extern "c" fn gh_gfx_pop_opacity(g: *GhGfx) void;
-extern "c" fn gh_gfx_push_vertical_fade_mask(g: *GhGfx, x: f32, y: f32, w: f32, h: f32, solid_until_frac: f32) void;
+extern "c" fn gh_gfx_push_vertical_fade_mask(g: *GhGfx, x: f32, y: f32, w: f32, h: f32, solid_until_frac: f32, bottom_alpha: f32) void;
 extern "c" fn gh_gfx_pop_fade_mask(g: *GhGfx) void;
 
 extern "c" fn gh_gfx_fill_rect(g: *GhGfx, x: f32, y: f32, w: f32, h: f32, argb: u32) void;
@@ -203,8 +203,8 @@ pub const Gfx = struct {
         gh_gfx_pop_opacity(self.handle);
     }
 
-    pub fn pushVerticalFadeMask(self: *Gfx, r: Rect, solid_until_frac: f32) void {
-        gh_gfx_push_vertical_fade_mask(self.handle, r.x, r.y, r.w, r.h, solid_until_frac);
+    pub fn pushVerticalFadeMask(self: *Gfx, r: Rect, solid_until_frac: f32, bottom_alpha: f32) void {
+        gh_gfx_push_vertical_fade_mask(self.handle, r.x, r.y, r.w, r.h, solid_until_frac, bottom_alpha);
     }
 
     pub fn popFadeMask(self: *Gfx) void {

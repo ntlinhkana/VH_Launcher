@@ -354,8 +354,12 @@ const ShellCtx = struct {
                 self.app.openDetail(idx);
                 self.ensureAnimRunning();
             },
-            .detail_back, .settings_back => {
+            .detail_back => {
                 self.app.closeDetailToHome();
+                self.ensureAnimRunning();
+            },
+            .settings_back => {
+                self.app.closeSettings();
                 self.ensureAnimRunning();
             },
             .detail_primary_cta => {
@@ -774,7 +778,10 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                         }
                     },
                     VK_ESCAPE => {
-                        if (c.app.screen != .home) {
+                        if (c.app.screen == .settings) {
+                            c.app.closeSettings();
+                            c.ensureAnimRunning();
+                        } else if (c.app.screen == .detail) {
                             c.app.closeDetailToHome();
                             c.ensureAnimRunning();
                         }
@@ -989,6 +996,7 @@ pub fn main() !void {
         ctx.app.detail_spring.snap(1.0);
         ctx.paintNow();
         ctx.app.openSettings();
+        ctx.app.settings_spring.snap(1.0);
         ctx.paintNow();
         var out_buf: [256]u8 = undefined;
         const summary = std.fmt.bufPrint(

@@ -63,7 +63,7 @@ pub fn drawBrandCrescent(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, accent_light:
     g.drawPolyline(&star, accent_light, 0, true, true);
 }
 
-pub fn drawSettingsGear(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, color: u32) void {
+pub fn drawSettingsGear(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, color: u32, angle_rad: f32) void {
     const r_inner = size * 0.19;
     const r_ring = size * 0.32;
     const r_tooth = size * 0.43;
@@ -72,7 +72,7 @@ pub fn drawSettingsGear(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, color: u32) vo
     g.drawCircle(cx, cy, r_inner, color, sw);
     g.drawCircle(cx, cy, r_ring, color, sw);
     for (0..6) |i| {
-        const a = @as(f32, @floatFromInt(i)) * (std.math.pi / 3.0);
+        const a = angle_rad + @as(f32, @floatFromInt(i)) * (std.math.pi / 3.0);
         const x1 = cx + @cos(a) * (r_ring - 0.3);
         const y1 = cy + @sin(a) * (r_ring - 0.3);
         const x2 = cx + @cos(a) * r_tooth;

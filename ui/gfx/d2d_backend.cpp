@@ -287,6 +287,7 @@ struct GhGfx {
     IWICImagingFactory *wic;
 
     ID2D1RoundedRectangleGeometry *clip_geoms[GH_CLIP_STACK_CAP];
+    uint8_t clip_is_axis[GH_CLIP_STACK_CAP];
     int clip_depth;
     int opacity_depth;
     int fade_depth;
@@ -640,6 +641,15 @@ extern "C" void gh_gfx_pop_rect_clip(GhGfx *g) {
 
 extern "C" void gh_gfx_push_rounded_clip(GhGfx *g, float x, float y, float w, float h, float r, float opacity) {
     if (!g || !g->dc || !g->d2d_factory || g->clip_depth >= GH_CLIP_STACK_CAP) return;
+    if (r <= 0.25f && opacity >= 0.999f) {
+        D2D1_RECT_F rc = { x, y, x + w, y + h };
+        g->dc->PushAxisAlignedClip(&rc, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        g->clip_geoms[g->clip_depth] = nullptr;
+        g->clip_is_axis[g->clip_depth] = 1;
+        g->clip_depth++;
+        return;
+    }
+
     D2D1_ROUNDED_RECT rr;
     rr.rect.left = x;
     rr.rect.top = y;
@@ -661,14 +671,21 @@ extern "C" void gh_gfx_push_rounded_clip(GhGfx *g, float x, float y, float w, fl
     lp.layerOptions = D2D1_LAYER_OPTIONS1_NONE;
 
     g->dc->PushLayer(&lp, nullptr);
-    g->clip_geoms[g->clip_depth++] = geom;
+    g->clip_geoms[g->clip_depth] = geom;
+    g->clip_is_axis[g->clip_depth] = 0;
+    g->clip_depth++;
 }
 
 extern "C" void gh_gfx_pop_rounded_clip(GhGfx *g) {
     if (!g || !g->dc || g->clip_depth <= 0) return;
-    g->dc->PopLayer();
     g->clip_depth--;
-    safe_release(&g->clip_geoms[g->clip_depth]);
+    if (g->clip_is_axis[g->clip_depth]) {
+        g->dc->PopAxisAlignedClip();
+        g->clip_is_axis[g->clip_depth] = 0;
+    } else {
+        g->dc->PopLayer();
+        safe_release(&g->clip_geoms[g->clip_depth]);
+    }
 }
 
 extern "C" void gh_gfx_push_opacity(GhGfx *g, float opacity) {
@@ -691,17 +708,20 @@ extern "C" void gh_gfx_pop_opacity(GhGfx *g) {
     g->opacity_depth--;
 }
 
-extern "C" void gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float w, float h, float solid_until_frac) {
+extern "C" void gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float w, float h, float solid_until_frac, float bottom_alpha) {
     if (!g || !g->dc) return;
     if (solid_until_frac < 0.0f) solid_until_frac = 0.0f;
     if (solid_until_frac > 0.95f) solid_until_frac = 0.95f;
+    if (bottom_alpha < 0.0f) bottom_alpha = 0.0f;
+    if (bottom_alpha > 1.0f) bottom_alpha = 1.0f;
     float mid = solid_until_frac + (1.0f - solid_until_frac) * 0.55f;
+    float mid_alpha = bottom_alpha + (1.0f - bottom_alpha) * 0.36f;
 
     D2D1_GRADIENT_STOP stops[4];
     stops[0].position = 0.0f;             stops[0].color = { 1.0f, 1.0f, 1.0f, 1.0f };
-    stops[1].position = solid_until_frac; stops[1].color = { 1.0f, 1.0f, 1.0f, 0.96f };
-    stops[2].position = mid;              stops[2].color = { 1.0f, 1.0f, 1.0f, 0.36f };
-    stops[3].position = 1.0f;             stops[3].color = { 1.0f, 1.0f, 1.0f, 0.0f };
+    stops[1].position = solid_until_frac; stops[1].color = { 1.0f, 1.0f, 1.0f, 0.96f + 0.04f * bottom_alpha };
+    stops[2].position = mid;              stops[2].color = { 1.0f, 1.0f, 1.0f, mid_alpha };
+    stops[3].position = 1.0f;             stops[3].color = { 1.0f, 1.0f, 1.0f, bottom_alpha };
 
     ID2D1GradientStopCollection *col = nullptr;
     if (FAILED(g->dc->CreateGradientStopCollection(stops, 4, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &col)) || !col) return;

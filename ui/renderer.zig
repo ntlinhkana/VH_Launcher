@@ -24,31 +24,53 @@ pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
     // 3. Subtle acrylic micro-grain across viewport (1 cached GPU bitmap brush draw call)
     g.drawNoiseGrain(.{ .x = 0, .y = 0, .w = w, .h = h }, 0.028);
 
-    const detail_t = app.detail_spring.value;
-    const is_morphing = detail_t > 0.008 and detail_t < 0.992;
+    const detail_t = spring.clamp01(app.detail_spring.value);
+    const settings_t = spring.clamp01(app.settings_spring.value);
+    const show_under = settings_t < 0.995;
+    const allow_under_hits = settings_t < 0.12;
 
-    // 4. Active Screen Layers
-    if (app.screen == .settings) {
-        drawSettingsView(g, app, pal, w, h);
-    } else {
-        // Home (Center Stage) layer
-        if (detail_t < 0.992) {
-            drawHomeStage(g, app, pal, w, h, detail_t, is_morphing);
-        }
+    // 4. Active Screen Layers (with smooth spring cross-fade & scale for Settings!)
+    if (show_under) {
+        const under_alpha = 1.0 - spring.smoothstep(0.0, 0.42, settings_t);
+        const under_scale = 1.0 - 0.032 * settings_t;
+        if (under_alpha > 0.008) {
+            const need_xform = settings_t > 0.002;
+            if (need_xform) {
+                g.pushOpacity(under_alpha);
+                const dx = (w * (1.0 - under_scale)) * 0.5;
+                const dy = (h * (1.0 - under_scale)) * 0.5;
+                g.setTransform(under_scale, 0, 0, under_scale, dx, dy);
+            }
 
-        // Connected Home -> Detail Hero Morph Bridge
-        if (is_morphing) {
-            drawMorphHero(g, app, w, h, detail_t);
-        }
+            // Home (Center Stage) layer (hides active center card once detail_t > 0.001)
+            if (detail_t < 0.995) {
+                drawHomeStage(g, app, pal, w, h, detail_t, allow_under_hits);
+            }
 
-        // Open WinUI 3 Game Detail (Full-Bleed Hero + Borderless Pivot)
-        if (app.screen == .detail or detail_t > 0.08) {
-            drawDetailView(g, app, pal, w, h, detail_t, is_morphing);
+            // Single unified continuous Active Hero (smoothly morphs Home center card <-> Full-Bleed Detail Hero!)
+            if (detail_t > 0.001) {
+                drawActiveHero(g, app, w, h, detail_t);
+            }
+
+            // Open WinUI 3 Game Detail Content & Pivot (drawn cleanly over the unified Active Hero)
+            if (app.screen == .detail or detail_t > 0.05) {
+                drawDetailView(g, app, pal, w, h, detail_t, allow_under_hits);
+            }
+
+            if (need_xform) {
+                g.resetTransform();
+                g.popOpacity();
+            }
         }
     }
 
+    // Animated Open WinUI 3 Settings overlay
+    if (settings_t > 0.004) {
+        drawSettingsView(g, app, pal, w, h, settings_t);
+    }
+
     // 5. Clean Frameless Windows 11 Titlebar (floats cleanly over full-bleed Detail hero)
-    drawTitlebar(g, app, pal, w, detail_t);
+    drawTitlebar(g, app, pal, w, detail_t, settings_t);
 
     // 6. Transient Fluent Toast notification
     if (app.toast_ttl > 0.0) {
@@ -101,9 +123,9 @@ fn drawAmbientBleed(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32) voi
     }
 }
 
-fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, detail_t: f32) void {
+fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, detail_t: f32, settings_t: f32) void {
     const tb_h: f32 = @floatFromInt(app.tokens.titlebar_height);
-    const over_hero = app.screen == .detail or detail_t > 0.55;
+    const over_hero = (detail_t > 0.55) and (settings_t < 0.5);
 
     // Subtle top gradient fade when floating over full-bleed Detail artwork
     if (over_hero) {
@@ -136,21 +158,23 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
     const min_r = d2d.Rect{ .x = w - cap_w * 3.0, .y = 0, .w = cap_w, .h = tb_h };
     const gear_r = d2d.Rect{ .x = min_r.x - 40.0, .y = 4.0, .w = 34.0, .h = tb_h - 8.0 };
 
-    // Settings gear button
-    const gear_active = app.screen == .settings;
+    // Settings gear button (smoothly highlights & rotates 60 deg as Settings opens)
     const gear_hover = app.hover_kind == .title_settings;
-    if (gear_active) {
-        g.fillRoundedRect(gear_r, 6.0, spring.withAlpha(pal.accent, 0.30));
-        g.drawRoundedRect(gear_r, 6.0, spring.withAlpha(pal.accent_light, 0.45), 1.0);
+    if (settings_t > 0.02) {
+        g.fillRoundedRect(gear_r, 6.0, spring.withAlpha(pal.accent, 0.30 * settings_t));
+        g.drawRoundedRect(gear_r, 6.0, spring.withAlpha(pal.accent_light, 0.48 * settings_t), 1.0);
     } else if (gear_hover) {
         g.fillRoundedRect(gear_r, 6.0, 0x1AFFFFFF);
     }
+    const base_gear_col: u32 = if (gear_hover) 0xFFFFFFFF else 0xC8FFFFFF;
+    const gear_col = spring.lerpArgb(base_gear_col, pal.accent_light, settings_t);
     icons.drawSettingsGear(
         g,
         gear_r.x + gear_r.w * 0.5,
         gear_r.y + gear_r.h * 0.5,
         15.0,
-        if (gear_active) pal.accent_light else if (gear_hover) 0xFFFFFFFF else 0xC8FFFFFF,
+        gear_col,
+        settings_t * (std.math.pi / 3.0),
     );
     app.pushHit(.title_settings, 0, gear_r, true);
 
@@ -190,7 +214,7 @@ fn drawHomeStage(
     w: f32,
     h: f32,
     detail_t: f32,
-    is_morphing: bool,
+    allow_hits: bool,
 ) void {
     const n = state.sample_games.len;
     const nearest = app.nearestIndex();
@@ -237,7 +261,7 @@ fn drawHomeStage(
             0.42 * spring.smoothstep(0.0, 1.0, abs_d) -
             0.58 * spring.smoothstep(1.12, 1.68, abs_d);
         const opacity = if (is_center)
-            (if (is_morphing) 0.0 else base_opacity)
+            (if (detail_t > 0.001) 0.0 else base_opacity)
         else
             base_opacity * (1.0 - spring.smoothstep(0.0, 0.55, detail_t));
 
@@ -258,11 +282,11 @@ fn drawHomeStage(
         // Anti-aliased rounded clipping layer
         g.pushRoundedClip(card_rect, radius, opacity);
 
-        // Inner artwork with subtle 2D parallax (scroll offset + hover tilt)
-        const inner_x = -d * 34.0 + (if (is_center and !app.dragging_stage) app.tilt_x_spring.value else 0.0);
+        // Inner artwork with subtle 2D parallax (generous pad guarantees zero exposed edges!)
+        const inner_x = std.math.clamp(-d * 26.0, -34.0, 34.0) + (if (is_center and !app.dragging_stage) app.tilt_x_spring.value else 0.0);
         const inner_y = if (is_center and !app.dragging_stage) app.tilt_y_spring.value else 0.0;
-        const pad_x = cw * 0.05;
-        const pad_y = ch * 0.05;
+        const pad_x = @max(cw * 0.08, @abs(inner_x) + 16.0);
+        const pad_y = @max(ch * 0.08, @abs(inner_y) + 16.0);
         const art_rect = d2d.Rect{
             .x = card_rect.x - pad_x + inner_x,
             .y = card_rect.y - pad_y + inner_y,
@@ -329,7 +353,7 @@ fn drawHomeStage(
         const bot_edge = spring.withAlpha(0xFFFFFFFF, 0.08 * opacity);
         g.drawSpecularBorder(card_rect, radius, top_edge, bot_edge, 1.0);
 
-        if (detail_t < 0.20 and opacity > 0.14) {
+        if (allow_hits and detail_t < 0.20 and opacity > 0.14) {
             app.pushHit(.card, idx, card_rect, true);
         }
     }
@@ -356,7 +380,7 @@ fn drawHomeStage(
 
         drawChevronButton(g, app, left_r, true, app.chevron_l_hover.value, home_fade);
         drawChevronButton(g, app, right_r, false, app.chevron_r_hover.value, home_fade);
-        if (detail_t < 0.20) {
+        if (allow_hits and detail_t < 0.20) {
             app.pushHit(.chevron_left, 0, left_r, true);
             app.pushHit(.chevron_right, 0, right_r, true);
         }
@@ -434,11 +458,11 @@ fn drawHomeStage(
             drawButtonDisabled(g, app, cta_r, cta_label);
         } else {
             drawButtonAccent(g, app, pal, cta_r, cta_label, is_installed, app.hover_kind == .home_primary_cta);
-            if (detail_t < 0.20) app.pushHit(.home_primary_cta, nearest, cta_r, true);
+            if (allow_hits and detail_t < 0.20) app.pushHit(.home_primary_cta, nearest, cta_r, true);
         }
 
         drawButtonGlass(g, app, sec_r, "Chi tiết", app.hover_kind == .home_detail_btn);
-        if (detail_t < 0.20) app.pushHit(.home_detail_btn, nearest, sec_r, true);
+        if (allow_hits and detail_t < 0.20) app.pushHit(.home_detail_btn, nearest, sec_r, true);
 
         g.popOpacity();
     }
@@ -476,10 +500,13 @@ fn drawChevronButton(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, is_le
     }
 }
 
-fn drawMorphHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detail_t: f32) void {
+/// Unified pixel-continuous Hero surface for ALL `detail_t > 0.001` (including resting `detail_t == 1.0`).
+/// Eliminates frame-1 and final-frame morph pops and preserves strict 16:9 aspect-ratio cover framing.
+fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detail_t: f32) void {
     const m = homePosterMetrics(app, w, h);
     const nearest = app.nearestIndex();
     const game = &state.sample_games[nearest];
+    const scroll_y = app.detail_scroll.value;
 
     const sx = m.cx - m.pw * 0.5;
     const sy = m.top_y;
@@ -487,21 +514,97 @@ fn drawMorphHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detail
 
     const r = d2d.Rect{
         .x = spring.lerp(sx, 0.0, detail_t),
-        .y = spring.lerp(sy, 0.0, detail_t),
+        .y = spring.lerp(sy, -scroll_y, detail_t),
         .w = spring.lerp(m.pw, w, detail_t),
         .h = spring.lerp(m.ph, hero_h, detail_t),
     };
-    const rad = spring.lerp(app.tokens.poster_radius, 0.0, detail_t);
+    const rad = @max(0.0, spring.lerp(app.tokens.poster_radius, 0.0, detail_t));
 
+    // Smoothly fade out the card's drop shadow as it expands into the full-bleed banner
+    const shadow_fade = 1.0 - spring.smoothstep(0.0, 0.35, detail_t);
+    if (shadow_fade > 0.01) {
+        g.drawSoftShadow(r, rad, 26.0 * shadow_fade, 16.0 * shadow_fade, 0.72 * shadow_fade);
+    }
+
+    // Smoothly introduce the vertical bottom dissolve mask (1.0 = solid card -> 0.0 = seamless Mica dissolve)
+    const bottom_alpha = 1.0 - spring.smoothstep(0.22, 0.90, detail_t);
+    const use_fade_mask = bottom_alpha < 0.995;
+
+    g.pushRectClip(.{ .x = 0, .y = 0, .w = w, .h = h });
+    if (use_fade_mask) {
+        g.pushVerticalFadeMask(r, 0.34, bottom_alpha);
+    }
     g.pushRoundedClip(r, rad, 1.0);
-    cover_art.drawCoverArt(g, game.motif, app.cover_bitmaps[nearest], r, 1.0);
-    const scrim = [_]d2d.GradientStop{
-        .{ .pos = 0.0, .argb = spring.withAlpha(0xFF0A0C12, 0.25 * detail_t) },
-        .{ .pos = 0.58, .argb = spring.withAlpha(0xFF14161B, 0.65 * detail_t) },
-        .{ .pos = 1.0, .argb = spring.withAlpha(app.tokens.paper, 0.98 * detail_t) },
+
+    // Match Home's exact parallax pad & tilt at detail_t=0 and smoothly settle to 0 at detail_t=1!
+    const home_rem = 1.0 - detail_t;
+    const tilt_x = app.tilt_x_spring.value * home_rem;
+    const tilt_y = app.tilt_y_spring.value * home_rem;
+    const pad_x = @max(r.w * 0.08, @abs(tilt_x) + 16.0) * home_rem;
+    const pad_y = @max(r.h * 0.08, @abs(tilt_y) + 16.0) * home_rem;
+    const art_rect = d2d.Rect{
+        .x = r.x - pad_x + tilt_x,
+        .y = r.y - pad_y + tilt_y,
+        .w = r.w + pad_x * 2.0,
+        .h = r.h + pad_y * 2.0,
     };
-    g.fillLinearGrad(r, 0, r.x, r.y, r.x, r.y + r.h, &scrim);
+    cover_art.drawCoverArt(g, game.motif, app.cover_bitmaps[nearest], art_rect, 1.0);
+
+    // Smoothly cross-fade Home card's bottom readability scrim -> Detail's editorial left vignette
+    const card_scrim_a = 1.0 - spring.smoothstep(0.0, 0.55, detail_t);
+    if (card_scrim_a > 0.01) {
+        const card_scrim = [_]d2d.GradientStop{
+            .{ .pos = 0.0, .argb = spring.withAlpha(0xFF090B10, 0.09 * card_scrim_a) },
+            .{ .pos = 0.52, .argb = spring.withAlpha(0xFF090B10, 0.04 * card_scrim_a) },
+            .{ .pos = 1.0, .argb = spring.withAlpha(0xFF090B10, 0.78 * card_scrim_a) },
+        };
+        g.fillLinearGrad(r, 0, r.x, r.y, r.x, r.y + r.h, &card_scrim);
+    }
+
+    const left_scrim_a = spring.smoothstep(0.10, 0.85, detail_t);
+    if (left_scrim_a > 0.01) {
+        const left_scrim = [_]d2d.GradientStop{
+            .{ .pos = 0.0, .argb = spring.withAlpha(0xFF0A0C12, 0.67 * left_scrim_a) },
+            .{ .pos = 0.58, .argb = spring.withAlpha(0xFF0A0C12, 0.22 * left_scrim_a) },
+            .{ .pos = 1.0, .argb = spring.withAlpha(0xFF0A0C12, 0.04 * left_scrim_a) },
+        };
+        g.fillLinearGrad(r, 0, r.x, r.y, r.x + r.w * 0.78, r.y, &left_scrim);
+    }
+
+    // Gently fade out Home poster pills over the first 25% of zoom so frame 1 is pixel-identical!
+    const chrome_a = 1.0 - spring.smoothstep(0.0, 0.26, detail_t);
+    if (chrome_a > 0.01) {
+        var chap_buf: [24]u8 = undefined;
+        const chap_txt = std.fmt.bufPrint(&chap_buf, "CHƯƠNG {s}", .{game.chapter}) catch game.chapter;
+        const chap_r = d2d.Rect{ .x = r.x + 16.0, .y = r.y + 15.0, .w = 92.0, .h = 25.0 };
+        g.fillRoundedRect(chap_r, 12.5, spring.withAlpha(0xFF0A0C10, 0.72 * chrome_a));
+        g.drawRoundedRect(chap_r, 12.5, spring.withAlpha(0xFFFFFFFF, 0.16 * chrome_a), 1.0);
+        g.drawText(chap_txt, .body_semibold, 10.5, chap_r, spring.withAlpha(0xFFFFFFFF, 0.90 * chrome_a), .center, .center, true);
+
+        drawStatusPill(g, app, game.release_state, r.x + r.w - 16.0, r.y + 15.0, true, chrome_a);
+        g.drawText(
+            game.jp_subtitle,
+            .body_medium,
+            13.0,
+            .{ .x = r.x + 18.0, .y = r.y + r.h - 34.0, .w = r.w - 36.0, .h = 22.0 },
+            spring.withAlpha(0xFFFFFFFF, 0.88 * chrome_a),
+            .left,
+            .center,
+            true,
+        );
+    }
+
     g.popRoundedClip();
+    if (use_fade_mask) {
+        g.popFadeMask();
+    }
+    g.popRectClip();
+
+    // Gently dissolve the specular glass border as corners un-round
+    const border_a = 1.0 - spring.smoothstep(0.0, 0.42, detail_t);
+    if (border_a > 0.01) {
+        g.drawSpecularBorder(r, rad, spring.withAlpha(0xFFFFFFFF, 0.34 * border_a), spring.withAlpha(0xFFFFFFFF, 0.08 * border_a), 1.0);
+    }
 }
 
 fn drawDetailView(
@@ -511,9 +614,9 @@ fn drawDetailView(
     w: f32,
     h: f32,
     detail_t: f32,
-    is_morphing: bool,
+    allow_hits: bool,
 ) void {
-    const ui_alpha = if (is_morphing) spring.smoothstep(0.30, 0.95, detail_t) else 1.0;
+    const ui_alpha = spring.smoothstep(0.28, 0.94, detail_t);
     if (ui_alpha <= 0.01) return;
 
     const idx = app.nearestIndex();
@@ -524,27 +627,12 @@ fn drawDetailView(
     const hero_h = app.tokens.detail_hero_height;
     const pad_x = @max(36.0, (w - 1120.0) * 0.5);
     const content_w = w - pad_x * 2.0;
+    const can_hit = allow_hits and app.screen == .detail and detail_t > 0.7;
 
     g.pushOpacity(ui_alpha);
 
-    // 1. Full-Bleed Edge-to-Edge Hero Banner (dissolves its own alpha seamlessly into Mica Alt!)
+    // Hero background is already rendered seamlessly by `drawActiveHero` above!
     const hero_y = -scroll_y;
-    const hero_r = d2d.Rect{ .x = 0, .y = hero_y, .w = w, .h = hero_h };
-    if (!is_morphing) {
-        g.pushRectClip(.{ .x = 0, .y = 0, .w = w, .h = h });
-        g.pushVerticalFadeMask(hero_r, 0.34);
-        cover_art.drawCoverArt(g, game.motif, app.cover_bitmaps[idx], hero_r, 1.0);
-
-        // Soft editorial contrast vignette over artwork (also faded out cleanly at bottom)
-        const left_scrim = [_]d2d.GradientStop{
-            .{ .pos = 0.0, .argb = 0xAA0A0C12 },
-            .{ .pos = 0.58, .argb = 0x380A0C12 },
-            .{ .pos = 1.0, .argb = 0x0A0A0C12 },
-        };
-        g.fillLinearGrad(hero_r, 0, 0, hero_y, w * 0.78, hero_y, &left_scrim);
-        g.popFadeMask();
-        g.popRectClip();
-    }
 
     // 2. Anchored Hero Copy & Native Action Bar (no boxed card!)
     const foot_y = hero_y + 132.0 + shift_y;
@@ -578,19 +666,19 @@ fn drawDetailView(
     } else if (scen == .installed) {
         const play_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = 136.0, .h = btn_h };
         drawButtonAccent(g, app, pal, play_r, "Chơi ngay", true, app.hover_kind == .detail_primary_cta);
-        if (app.screen == .detail) app.pushHit(.detail_primary_cta, idx, play_r, true);
+        if (can_hit) app.pushHit(.detail_primary_cta, idx, play_r, true);
         cur_x += play_r.w + 10.0;
 
         if (game.steam_id != null) {
             const st_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = 152.0, .h = btn_h };
             drawButtonGlassWithSteam(g, app, st_r, "Mở qua Steam", app.hover_kind == .detail_steam_btn);
-            if (app.screen == .detail) app.pushHit(.detail_steam_btn, idx, st_r, true);
+            if (can_hit) app.pushHit(.detail_steam_btn, idx, st_r, true);
             cur_x += st_r.w + 10.0;
         }
 
         const un_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = 112.0, .h = btn_h };
         drawButtonSubtle(g, app, un_r, "Gỡ cài đặt", app.hover_kind == .detail_uninstall_btn);
-        if (app.screen == .detail) app.pushHit(.detail_uninstall_btn, idx, un_r, true);
+        if (can_hit) app.pushHit(.detail_uninstall_btn, idx, un_r, true);
         cur_x += un_r.w + 12.0;
     } else {
         var cta_buf: [64]u8 = undefined;
@@ -603,7 +691,7 @@ fn drawDetailView(
             drawButtonDisabled(g, app, cta_r, label);
         } else {
             drawButtonAccent(g, app, pal, cta_r, label, false, app.hover_kind == .detail_primary_cta);
-            if (app.screen == .detail) app.pushHit(.detail_primary_cta, idx, cta_r, true);
+            if (can_hit) app.pushHit(.detail_primary_cta, idx, cta_r, true);
         }
         cur_x += cta_r.w + 12.0;
     }
@@ -648,7 +736,7 @@ fn drawDetailView(
             .center,
             true,
         );
-        if (app.screen == .detail) app.pushHit(.detail_exe_picker, idx, path_r, true);
+        if (can_hit) app.pushHit(.detail_exe_picker, idx, path_r, true);
     }
 
     var body_top_y = hero_y + hero_h + 12.0 + shift_y * 1.2;
@@ -672,7 +760,7 @@ fn drawDetailView(
         g.fillRoundedRect(cancel_r, 5.0, if (cancel_hover) app.tokens.danger_bg else 0x22C42B1C);
         g.drawRoundedRect(cancel_r, 5.0, app.tokens.danger_border, 1.0);
         g.drawText("Hủy", .body_semibold, 11.5, cancel_r, 0xFFFFB4AC, .center, .center, true);
-        if (app.screen == .detail) app.pushHit(.detail_cancel_install, idx, cancel_r, true);
+        if (can_hit) app.pushHit(.detail_cancel_install, idx, cancel_r, true);
 
         // Shimmer Progress Track
         const track_r = d2d.Rect{ .x = pad_x, .y = prog_y + 28.0, .w = prog_w, .h = 6.0 };
@@ -763,7 +851,7 @@ fn drawDetailView(
             .center,
             true,
         );
-        if (app.screen == .detail) app.pushHit(tb.hit, 0, tr, true);
+        if (can_hit) app.pushHit(tb.hit, 0, tr, true);
         tx += tb.w + 22.0;
     }
 
@@ -901,24 +989,38 @@ fn drawDetailView(
     // 5. Floating Frosted Back Button (pinned cleanly below titlebar!)
     const back_r = d2d.Rect{ .x = pad_x, .y = 54.0, .w = 104.0, .h = 34.0 };
     drawFloatingBackButton(g, app, back_r, app.hover_kind == .detail_back);
-    if (app.screen == .detail) app.pushHit(.detail_back, 0, back_r, true);
+    if (can_hit) app.pushHit(.detail_back, 0, back_r, true);
 
     g.popOpacity();
 }
 
-fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, h: f32) void {
-    _ = h;
+fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, h: f32, settings_t: f32) void {
+    const enter_alpha = spring.smoothstep(0.30, 0.94, settings_t);
+    if (enter_alpha <= 0.01) return;
+
+    const ease = spring.smoothstep(0.0, 1.0, settings_t);
+    const scale = spring.lerp(0.975, 1.0, ease);
+    const slide_base = (1.0 - ease) * 26.0;
+    const can_hit = app.screen == .settings and settings_t > 0.65;
+
+    g.pushOpacity(enter_alpha);
+    if (settings_t < 0.996) {
+        const dx = (w * (1.0 - scale)) * 0.5;
+        const dy = (h * (1.0 - scale)) * 0.5;
+        g.setTransform(scale, 0, 0, scale, dx, dy);
+    }
+
     const inner_w = @min(780.0, w - 80.0);
     const x = (w - inner_w) * 0.5;
-    const top_y: f32 = 76.0;
+    const top_y: f32 = 76.0 + slide_base;
 
     g.drawText("Cài đặt", .display_bold, 28.0, .{ .x = x, .y = top_y, .w = 240.0, .h = 38.0 }, app.tokens.ink, .left, .center, true);
 
     const back_r = d2d.Rect{ .x = x + inner_w - 104.0, .y = top_y + 2.0, .w = 104.0, .h = 34.0 };
     drawFloatingBackButton(g, app, back_r, app.hover_kind == .settings_back);
-    app.pushHit(.settings_back, 0, back_r, true);
+    if (can_hit) app.pushHit(.settings_back, 0, back_r, true);
 
-    // Group 1: Ứng dụng
+    // Group 1: Ứng dụng (stagger +0px)
     var y = top_y + 66.0;
     g.drawText("ỨNG DỤNG", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
@@ -939,9 +1041,9 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawText("Cập nhật nguyên tử đồng bộ tệp thực thi (.exe) và thư viện lõi (.dll)", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 480.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     g.drawText("Bản Portable", .body_medium, 13.0, .{ .x = x + inner_w - 160.0, .y = y, .w = 160.0, .h = 54.0 }, app.tokens.ink_2, .right, .center, true);
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
-    y += 86.0;
+    y += 86.0 + (1.0 - ease) * 10.0;
 
-    // Group 2: Cập nhật
+    // Group 2: Cập nhật (subtle stagger)
     g.drawText("CẬP NHẬT", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
 
@@ -950,7 +1052,7 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawText("Tự động xác minh SHA-256 trước khi thay thế bản portable", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     const upd_r = d2d.Rect{ .x = x + inner_w - 154.0, .y = y + 10.0, .w = 154.0, .h = 34.0 };
     drawButtonAccent(g, app, pal, upd_r, "Kiểm tra cập nhật", false, app.hover_kind == .settings_check_update);
-    app.pushHit(.settings_check_update, 0, upd_r, true);
+    if (can_hit) app.pushHit(.settings_check_update, 0, upd_r, true);
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
     y += 66.0;
 
@@ -959,11 +1061,11 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawText("Mở trang phát hành chính thức trên trình duyệt mặc định", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     const rel_r = d2d.Rect{ .x = x + inner_w - 154.0, .y = y + 10.0, .w = 154.0, .h = 34.0 };
     drawButtonSubtle(g, app, rel_r, "Mở trang Releases", app.hover_kind == .settings_open_releases);
-    app.pushHit(.settings_open_releases, 0, rel_r, true);
+    if (can_hit) app.pushHit(.settings_open_releases, 0, rel_r, true);
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
-    y += 86.0;
+    y += 86.0 + (1.0 - ease) * 14.0;
 
-    // Group 3: Giao diện & Vật liệu OS (Backdrop & Lua 5.5.1 Hot-Reload)
+    // Group 3: Giao diện & Vật liệu OS (subtle stagger)
     g.drawText("GIAO DIỆN & CHỦ ĐỀ LUA 5.5.1", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
 
@@ -974,7 +1076,7 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawText(os_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     const bd_r = d2d.Rect{ .x = x + inner_w - 164.0, .y = y + 10.0, .w = 164.0, .h = 34.0 };
     drawButtonSubtle(g, app, bd_r, if (app.mica_active) "Win11 Mica Alt" else "Win10 Nền đặc", app.hover_kind == .settings_toggle_backdrop);
-    app.pushHit(.settings_toggle_backdrop, 0, bd_r, true);
+    if (can_hit) app.pushHit(.settings_toggle_backdrop, 0, bd_r, true);
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
     y += 66.0;
 
@@ -983,7 +1085,12 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawText(app.tokens.name(), .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     const lua_r = d2d.Rect{ .x = x + inner_w - 164.0, .y = y + 10.0, .w = 164.0, .h = 34.0 };
     drawButtonSubtle(g, app, lua_r, "Nạp lại fluent_dark.lua", app.hover_kind == .settings_reload_theme);
-    app.pushHit(.settings_reload_theme, 0, lua_r, true);
+    if (can_hit) app.pushHit(.settings_reload_theme, 0, lua_r, true);
+
+    if (settings_t < 0.996) {
+        g.resetTransform();
+    }
+    g.popOpacity();
 }
 
 // ── Reusable Expressive Fluent 2 Controls ─────────────────────────────────

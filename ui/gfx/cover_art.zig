@@ -8,8 +8,29 @@ pub const CoverMotif = enum {
     holyundead,
 };
 
+/// Computes an aspect-preserving 16:9 "object-fit: cover" rectangle that completely
+/// covers `target` without any horizontal/vertical stretching during card-to-hero zoom.
+fn coverRect16x9(target: d2d.Rect) d2d.Rect {
+    if (target.w <= 0.1 or target.h <= 0.1) return target;
+    const src_aspect: f32 = 16.0 / 9.0;
+    const dst_aspect: f32 = target.w / target.h;
+    if (dst_aspect > src_aspect) {
+        const cw = target.w;
+        const ch = cw / src_aspect;
+        // Anchor slightly toward upper third so moons, suns & rose windows stay framed in wide banners
+        const oy = (target.h - ch) * 0.42;
+        return .{ .x = target.x, .y = target.y + oy, .w = cw, .h = ch };
+    } else {
+        const ch = target.h;
+        const cw = ch * src_aspect;
+        const ox = (target.w - cw) * 0.5;
+        return .{ .x = target.x + ox, .y = target.y, .w = cw, .h = ch };
+    }
+}
+
 /// Renders either a decoded WIC bitmap cover (aspect-preserving cover crop)
-/// or rich procedural painterly key visuals directly in Direct2D 1.1.
+/// or rich procedural painterly key visuals directly in Direct2D 1.1 with
+/// strict 16:9 cover-crop framing (zero stretch or jump during Home <-> Detail zoom).
 pub fn drawCoverArt(
     g: *d2d.Gfx,
     motif: CoverMotif,
@@ -23,11 +44,12 @@ pub fn drawCoverArt(
         return;
     }
 
+    const r = coverRect16x9(rect);
     switch (motif) {
-        .dreaminher => drawDreaminHer(g, rect),
-        .cyanotype => drawCyanotype(g, rect),
-        .katanegai => drawKatanegai(g, rect),
-        .holyundead => drawHolyUndead(g, rect),
+        .dreaminher => drawDreaminHer(g, r),
+        .cyanotype => drawCyanotype(g, r),
+        .katanegai => drawKatanegai(g, r),
+        .holyundead => drawHolyUndead(g, r),
     }
 }
 

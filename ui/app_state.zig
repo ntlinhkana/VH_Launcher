@@ -305,6 +305,7 @@ pub const AppState = struct {
 
     // Navigation
     screen: Screen = .home,
+    prev_screen: Screen = .home,
     pivot_tab: PivotTab = .overview,
     scenarios: [sample_games.len]DetailScenario = .{ .installed, .idle, .idle, .idle },
     exe_overrides: [sample_games.len][512]u8 = undefined,
@@ -314,6 +315,7 @@ pub const AppState = struct {
     // Continuous physics springs (zero idle CPU when settled)
     track_spring: spring.Spring = spring.Spring.init(0.0),
     detail_spring: spring.Spring = spring.Spring.init(0.0),
+    settings_spring: spring.Spring = spring.Spring.init(0.0),
     pivot_x_spring: spring.Spring = spring.Spring.init(0.0),
     pivot_w_spring: spring.Spring = spring.Spring.init(78.0),
     pivot_initialized: bool = false,
@@ -419,6 +421,7 @@ pub const AppState = struct {
         self.focusGameIndex(idx);
         self.screen = .detail;
         self.detail_spring.target = 1.0;
+        self.settings_spring.target = 0.0;
         self.detail_scroll.snap(0.0);
         self.pivot_initialized = false;
     }
@@ -426,16 +429,24 @@ pub const AppState = struct {
     pub fn closeDetailToHome(self: *AppState) void {
         self.screen = .home;
         self.detail_spring.target = 0.0;
+        self.settings_spring.target = 0.0;
         self.detail_scroll.target = 0.0;
     }
 
     pub fn openSettings(self: *AppState) void {
         if (self.screen == .settings) {
-            self.screen = .home;
+            self.closeSettings();
         } else {
-            self.detail_spring.target = 0.0;
+            self.prev_screen = self.screen;
             self.screen = .settings;
+            self.settings_spring.target = 1.0;
         }
+    }
+
+    pub fn closeSettings(self: *AppState) void {
+        if (self.screen != .settings) return;
+        self.screen = if (self.prev_screen == .detail) .detail else .home;
+        self.settings_spring.target = 0.0;
     }
 
     pub fn clearHits(self: *AppState) void {
@@ -506,6 +517,13 @@ pub const AppState = struct {
             .epsilon = 0.0008,
         };
         if (self.detail_spring.step(dt, detail_cfg)) active = true;
+
+        const settings_cfg = spring.SpringConfig{
+            .stiffness = 225.0,
+            .damping = 27.0,
+            .epsilon = 0.0008,
+        };
+        if (self.settings_spring.step(dt, settings_cfg)) active = true;
 
         const pivot_cfg = spring.SpringConfig{
             .stiffness = self.tokens.pivot_stiffness,
