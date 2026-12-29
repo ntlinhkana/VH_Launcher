@@ -4,61 +4,43 @@ unit gh_abi;
 
 interface
 
-const
-  GH_ABI_VER = 1;
-  GH_OK = 0;
-  GH_ERR_INVALID_ARG = -1;
-  GH_ERR_BUFFER_TOO_SMALL = -2;
-  GH_ERR_UNSAFE_PATH = -3;
+uses
+  gh_winfs;
 
+const
+  GH_ABI_VER = 2;
+  GH_OK = gh_winfs.GH_OK;
+  GH_ERR_INVALID_ARG = gh_winfs.GH_ERR_INVALID_ARG;
+  GH_ERR_BUFFER_TOO_SMALL = gh_winfs.GH_ERR_BUFFER_TOO_SMALL;
+  GH_ERR_UNSAFE_PATH = gh_winfs.GH_ERR_UNSAFE_PATH;
+  GH_ERR_IO = gh_winfs.GH_ERR_IO;
+  GH_ERR_CRYPTO = gh_winfs.GH_ERR_CRYPTO;
+  GH_ERR_CHECKSUM = gh_winfs.GH_ERR_CHECKSUM;
+  GH_ERR_NETWORK = gh_winfs.GH_ERR_NETWORK;
+  GH_ERR_NOT_FOUND = gh_winfs.GH_ERR_NOT_FOUND;
+  GH_ERR_CANCELLED = gh_winfs.GH_ERR_CANCELLED;
+  GH_ERR_JSON = gh_winfs.GH_ERR_JSON;
+  GH_ERR_LOCKED = gh_winfs.GH_ERR_LOCKED;
+
+function GhAllocUtf8(const S: UTF8String): PAnsiChar;
 function GhValidateSubpath(const Subpath: UTF8String; out ErrorCode: Int32): UTF8String;
 
 implementation
 
-uses
-  SysUtils;
+function GhAllocUtf8(const S: UTF8String): PAnsiChar;
+var
+  N: SizeInt;
+begin
+  N := Length(S);
+  GetMem(Result, N + 1);
+  if N > 0 then
+    Move(S[1], Result^, N);
+  Result[N] := #0;
+end;
 
 function GhValidateSubpath(const Subpath: UTF8String; out ErrorCode: Int32): UTF8String;
-var
-  I: SizeInt;
-  StartIdx: SizeInt;
-  Part: UTF8String;
 begin
-  ErrorCode := GH_OK;
-  if Length(Subpath) = 0 then
-    Exit('');
-
-  if (Subpath[1] = '/') or (Subpath[1] = '\') then
-  begin
-    ErrorCode := GH_ERR_UNSAFE_PATH;
-    Exit('');
-  end;
-
-  for I := 1 to Length(Subpath) do
-  begin
-    if (Subpath[I] = ':') or (Subpath[I] = '\') then
-    begin
-      ErrorCode := GH_ERR_UNSAFE_PATH;
-      Exit('');
-    end;
-  end;
-
-  StartIdx := 1;
-  for I := 1 to Length(Subpath) + 1 do
-  begin
-    if (I > Length(Subpath)) or (Subpath[I] = '/') then
-    begin
-      Part := Copy(Subpath, StartIdx, I - StartIdx);
-      if (Part = '') or (Part = '.') or (Part = '..') then
-      begin
-        ErrorCode := GH_ERR_UNSAFE_PATH;
-        Exit('');
-      end;
-      StartIdx := I + 1;
-    end;
-  end;
-
-  Result := Subpath;
+  Result := gh_winfs.GhValidateSubpath(Subpath, ErrorCode);
 end;
 
 end.
