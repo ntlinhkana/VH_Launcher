@@ -121,10 +121,18 @@ GhTextMetrics gh_gfx_measure_text(
     int32_t single_line
 );
 
-/* WIC Image Decoding (PNG/JPEG/WebP bytes -> ID2D1Bitmap1) */
+/* WIC Image Decoding & Offscreen GPU Bitmap Cache (ID2D1Bitmap1 + cached ID2D1BitmapBrush1) */
 GhBitmap *gh_gfx_decode_bitmap(GhGfx *g, const uint8_t *bytes, size_t len);
+GhBitmap *gh_gfx_begin_offscreen(GhGfx *g, uint32_t width, uint32_t height);
+int32_t   gh_gfx_end_offscreen(GhGfx *g);
 void      gh_gfx_destroy_bitmap(GhBitmap *bmp);
 void      gh_gfx_draw_bitmap_cover(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity);
+void      gh_gfx_draw_bitmap_stretch(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity);
+void      gh_gfx_fill_rounded_bitmap_cover(
+    GhGfx *g, GhBitmap *bmp,
+    float x, float y, float w, float h, float r,
+    float zoom, float offset_x, float offset_y, float opacity
+);
 
 #ifdef __cplusplus
 }

@@ -114,6 +114,7 @@ extern "user32" fn ShowWindow(hWnd: HWND, nCmdShow: i32) callconv(.winapi) BOOL;
 extern "user32" fn UpdateWindow(hWnd: HWND) callconv(.winapi) BOOL;
 extern "user32" fn DefWindowProcW(hWnd: HWND, Msg: UINT, wParam: WPARAM, lParam: LPARAM) callconv(.winapi) LRESULT;
 extern "user32" fn GetMessageW(lpMsg: *MSG, hWnd: HWND, wMsgFilterMin: UINT, wMsgFilterMax: UINT) callconv(.winapi) BOOL;
+extern "user32" fn PeekMessageW(lpMsg: *MSG, hWnd: HWND, wMsgFilterMin: UINT, wMsgFilterMax: UINT, wRemoveMsg: UINT) callconv(.winapi) BOOL;
 extern "user32" fn TranslateMessage(lpMsg: *const MSG) callconv(.winapi) BOOL;
 extern "user32" fn DispatchMessageW(lpMsg: *const MSG) callconv(.winapi) LRESULT;
 extern "user32" fn PostQuitMessage(nExitCode: i32) callconv(.winapi) void;
@@ -168,6 +169,7 @@ const WM_DESTROY: UINT = 0x0002;
 const WM_SIZE: UINT = 0x0005;
 const WM_PAINT: UINT = 0x000F;
 const WM_CLOSE: UINT = 0x0010;
+const WM_QUIT: UINT = 0x0012;
 const WM_ERASEBKGND: UINT = 0x0014;
 const WM_SETTINGCHANGE: UINT = 0x001A;
 const WM_SETCURSOR: UINT = 0x0020;
@@ -183,9 +185,11 @@ const WM_LBUTTONDOWN: UINT = 0x0201;
 const WM_LBUTTONUP: UINT = 0x0202;
 const WM_MOUSEWHEEL: UINT = 0x020A;
 const WM_MOUSEHWHEEL: UINT = 0x020E;
+const WM_CAPTURECHANGED: UINT = 0x0215;
 const WM_MOUSELEAVE: UINT = 0x02A3;
 const WM_DPICHANGED: UINT = 0x02E0;
 const WM_DWMCOMPOSITIONCHANGED: UINT = 0x031E;
+const PM_REMOVE: UINT = 0x0001;
 
 const HTCLIENT: LRESULT = 1;
 const HTCAPTION: LRESULT = 2;
@@ -228,6 +232,7 @@ const ShellCtx = struct {
     last_qpc: i64 = 0,
     drag_last_qpc: i64 = 0,
     anim_running: bool = false,
+    needs_redraw: bool = false,
     tracking_mouse: bool = false,
     theme_path: ?[*:0]const u8 = null,
     theme_mtime: u64 = 0,
@@ -238,16 +243,18 @@ const ShellCtx = struct {
         return @as(f64, @floatFromInt(c)) / @as(f64, @floatFromInt(self.qpc_freq));
     }
 
+    fn requestRedraw(self: *ShellCtx) void {
+        self.needs_redraw = true;
+    }
+
     fn ensureAnimRunning(self: *ShellCtx) void {
-        if (self.anim_running or self.hwnd == null) return;
+        self.needs_redraw = true;
+        if (self.anim_running) return;
         _ = QueryPerformanceCounter(&self.last_qpc);
-        _ = SetTimer(self.hwnd, TIMER_ANIM, 15, null);
         self.anim_running = true;
     }
 
     fn stopAnim(self: *ShellCtx) void {
-        if (!self.anim_running or self.hwnd == null) return;
-        _ = KillTimer(self.hwnd, TIMER_ANIM);
         self.anim_running = false;
     }
 
@@ -440,7 +447,7 @@ const ShellCtx = struct {
                 self.reloadLuaTheme(true);
             },
         }
-        self.paintNow();
+        self.requestRedraw();
     }
 };
 
@@ -619,15 +626,20 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                     const step_dx = mx - c.app.drag_last_x;
                     var now_qpc: i64 = 0;
                     _ = QueryPerformanceCounter(&now_qpc);
-                    const dt_drag = @max(0.004, @as(f32, @floatCast(@as(f64, @floatFromInt(now_qpc - c.drag_last_qpc)) / @as(f64, @floatFromInt(c.qpc_freq)))));
+                    const dt_drag = std.math.clamp(
+                        @as(f32, @floatCast(@as(f64, @floatFromInt(now_qpc - c.drag_last_qpc)) / @as(f64, @floatFromInt(c.qpc_freq)))),
+                        0.004,
+                        0.05,
+                    );
                     c.drag_last_qpc = now_qpc;
                     c.app.drag_last_x = mx;
 
                     const cards_per_px: f32 = 1.0 / 390.0;
                     c.app.track_spring.value = c.app.drag_start_track - dx * cards_per_px;
                     c.app.track_spring.target = c.app.track_spring.value;
-                    c.app.drag_velocity_cards = -(step_dx * cards_per_px) / dt_drag;
-                    c.paintNow();
+                    const inst_vel = -(step_dx * cards_per_px) / dt_drag;
+                    c.app.drag_velocity_cards = c.app.drag_velocity_cards * 0.52 + inst_vel * 0.48;
+                    c.requestRedraw();
                     return 0;
                 }
 
@@ -638,7 +650,7 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                 c.app.hover_index = hit.index;
 
                 // Subtle 2D artwork hover parallax on active center poster
-                if (c.app.screen == .home and hit.kind == .card and hit.index == c.app.nearestIndex()) {
+                if (c.app.screen == .home and c.app.detail_spring.value < 0.05 and hit.kind == .card and hit.index == c.app.nearestIndex()) {
                     const nx = ((mx - hit.rect.x) / @max(1.0, hit.rect.w) - 0.5) * 2.0;
                     const ny = ((my - hit.rect.y) / @max(1.0, hit.rect.h) - 0.5) * 2.0;
                     c.app.tilt_x_spring.target = -nx * 10.0;
@@ -652,13 +664,23 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
 
                 if (prev_kind != hit.kind or prev_idx != hit.index) {
                     c.ensureAnimRunning();
-                    c.paintNow();
                 } else if (hit.kind == .card or hit.kind == .chevron_left or hit.kind == .chevron_right or
                     hit.kind == .home_primary_cta or hit.kind == .home_detail_btn or hit.kind == .detail_exe_picker or
                     hit.kind == .detail_back or hit.kind == .settings_back or hit.kind == .detail_primary_cta)
                 {
-                    // Update cursor-tracking Fluent Reveal glow smoothly
-                    c.paintNow();
+                    // Coalesced redraw at VSync cadence (never blocks WM_MOUSEMOVE!)
+                    c.requestRedraw();
+                }
+                return 0;
+            }
+        },
+
+        WM_CAPTURECHANGED => {
+            if (ctx) |c| {
+                if (c.app.dragging_stage) {
+                    c.app.dragging_stage = false;
+                    c.app.track_spring.target = @round(c.app.track_spring.value);
+                    c.ensureAnimRunning();
                 }
                 return 0;
             }
@@ -672,7 +694,6 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                 c.app.tilt_x_spring.target = 0.0;
                 c.app.tilt_y_spring.target = 0.0;
                 c.ensureAnimRunning();
-                c.paintNow();
                 return 0;
             }
         },
@@ -816,19 +837,7 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
 
         WM_TIMER => {
             if (ctx) |c| {
-                if (wparam == TIMER_ANIM) {
-                    var now: i64 = 0;
-                    _ = QueryPerformanceCounter(&now);
-                    const dt: f32 = @floatCast(@as(f64, @floatFromInt(now - c.last_qpc)) / @as(f64, @floatFromInt(c.qpc_freq)));
-                    c.last_qpc = now;
-
-                    const more = c.app.tick(dt);
-                    c.paintNow();
-                    if (!more) {
-                        c.stopAnim();
-                    }
-                    return 0;
-                } else if (wparam == TIMER_THEME_WATCH) {
+                if (wparam == TIMER_THEME_WATCH) {
                     if (c.theme_path) |p| {
                         const mt = d2d.winFileMtime(p);
                         if (mt != 0 and mt != c.theme_mtime) {
@@ -987,17 +996,34 @@ pub fn main() !void {
     ctx.app.dip_h = @as(f32, @floatFromInt(ph)) / ctx.app.dpi_scale;
 
     ctx.gfx = try d2d.Gfx.create(hwnd, pw, ph, ctx.app.dpi_scale * 96.0);
-    defer if (ctx.gfx) |*g| g.destroy();
+    defer {
+        ctx.app.releaseGpuCaches();
+        if (ctx.gfx) |*g| g.destroy();
+    }
+
+    // Pre-bake GPU cover artworks (1280x720) & soft ambient glows (320x200) ONCE into VRAM!
+    if (ctx.gfx) |*g| {
+        ctx.app.bakeGpuCaches(g);
+    }
 
     if (self_test) {
-        // Automated headless smoke test across Home, Detail, and Settings!
+        // Automated headless smoke test across Home, Detail, Zoom-Out, and Settings!
         ctx.paintNow();
         ctx.app.openDetail(0);
-        ctx.app.detail_spring.snap(1.0);
-        ctx.paintNow();
+        for (0..60) |_| {
+            _ = ctx.app.tick(1.0 / 60.0);
+            ctx.paintNow();
+        }
+        ctx.app.closeDetailToHome();
+        for (0..60) |_| {
+            _ = ctx.app.tick(1.0 / 60.0);
+            ctx.paintNow();
+        }
         ctx.app.openSettings();
-        ctx.app.settings_spring.snap(1.0);
-        ctx.paintNow();
+        for (0..40) |_| {
+            _ = ctx.app.tick(1.0 / 60.0);
+            ctx.paintNow();
+        }
         var out_buf: [256]u8 = undefined;
         const summary = std.fmt.bufPrint(
             &out_buf,
@@ -1026,9 +1052,29 @@ pub fn main() !void {
         _ = SetTimer(hwnd, TIMER_THEME_WATCH, 1200, null);
     }
 
+    // VSync-paced frame loop when animating/dirty; blocks in kernel GetMessageW when idle (0% CPU/GPU!)
     var msg: MSG = undefined;
-    while (GetMessageW(&msg, null, 0, 0) > 0) {
-        _ = TranslateMessage(&msg);
-        _ = DispatchMessageW(&msg);
+    while (true) {
+        if (ctx.anim_running or ctx.needs_redraw) {
+            while (PeekMessageW(&msg, null, 0, 0, PM_REMOVE) != 0) {
+                if (msg.message == WM_QUIT) return;
+                _ = TranslateMessage(&msg);
+                _ = DispatchMessageW(&msg);
+            }
+            var now: i64 = 0;
+            _ = QueryPerformanceCounter(&now);
+            const dt: f32 = @floatCast(@as(f64, @floatFromInt(now - ctx.last_qpc)) / @as(f64, @floatFromInt(ctx.qpc_freq)));
+            ctx.last_qpc = now;
+            if (ctx.anim_running) {
+                const more = ctx.app.tick(dt);
+                if (!more) ctx.anim_running = false;
+            }
+            ctx.needs_redraw = false;
+            ctx.paintNow();
+        } else {
+            if (GetMessageW(&msg, null, 0, 0) <= 0) break;
+            _ = TranslateMessage(&msg);
+            _ = DispatchMessageW(&msg);
+        }
     }
 }

@@ -248,6 +248,7 @@ struct GhFontEntry {
 
 struct GhBitmap {
     ID2D1Bitmap1 *bmp;
+    ID2D1BitmapBrush1 *brush;
     float width;
     float height;
 };
@@ -289,10 +290,26 @@ struct GhGfx {
     ID2D1RoundedRectangleGeometry *clip_geoms[GH_CLIP_STACK_CAP];
     uint8_t clip_is_axis[GH_CLIP_STACK_CAP];
     int clip_depth;
+    uint8_t opacity_pushed[GH_CLIP_STACK_CAP];
     int opacity_depth;
+    ID2D1LinearGradientBrush *fade_brushes[GH_CLIP_STACK_CAP];
     int fade_depth;
     int in_frame;
+    int in_offscreen;
 };
+
+static inline D2D1_RECT_F clamp_to_viewport(GhGfx *g, float x, float y, float w, float h) {
+    float dip_w = (float)g->pixel_w * 96.0f / (g->dpi > 1.0f ? g->dpi : 96.0f);
+    float dip_h = (float)g->pixel_h * 96.0f / (g->dpi > 1.0f ? g->dpi : 96.0f);
+    float l = x < 0.0f ? 0.0f : x;
+    float t = y < 0.0f ? 0.0f : y;
+    float r = (x + w) > dip_w ? dip_w : (x + w);
+    float b = (y + h) > dip_h ? dip_h : (y + h);
+    if (r < l) r = l;
+    if (b < t) b = t;
+    D2D1_RECT_F rc = { l, t, r, b };
+    return rc;
+}
 
 static void detect_best_font(IDWriteFactory *dw, const wchar_t *preferred, const wchar_t *fallback, wchar_t *out, size_t out_cap) {
     wcsncpy(out, fallback, out_cap - 1);
@@ -534,6 +551,9 @@ extern "C" void gh_gfx_destroy(GhGfx *g) {
     for (int i = 0; i < g->clip_depth; ++i) {
         safe_release(&g->clip_geoms[i]);
     }
+    for (int i = 0; i < g->fade_depth; ++i) {
+        safe_release(&g->fade_brushes[i]);
+    }
     safe_release(&g->wic);
     safe_release(&g->dwrite);
     safe_release(&g->noise_brush);
@@ -580,7 +600,10 @@ extern "C" int32_t gh_gfx_resize(GhGfx *g, uint32_t pixel_w, uint32_t pixel_h, f
 }
 
 extern "C" int32_t gh_gfx_begin_frame(GhGfx *g, uint32_t clear_argb) {
-    if (!g || !g->dc || !g->target_bmp) return 0;
+    if (!g || !g->dc || !g->target_bmp || g->in_offscreen) return 0;
+    g->clip_depth = 0;
+    g->opacity_depth = 0;
+    g->fade_depth = 0;
     g->dc->BeginDraw();
     g->in_frame = 1;
 
@@ -662,7 +685,7 @@ extern "C" void gh_gfx_push_rounded_clip(GhGfx *g, float x, float y, float w, fl
     if (FAILED(g->d2d_factory->CreateRoundedRectangleGeometry(&rr, &geom)) || !geom) return;
 
     D2D1_LAYER_PARAMETERS1 lp;
-    lp.contentBounds = rr.rect;
+    lp.contentBounds = clamp_to_viewport(g, x, y, w, h);
     lp.geometricMask = geom;
     lp.maskAntialiasMode = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
     lp.maskTransform = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
@@ -689,9 +712,16 @@ extern "C" void gh_gfx_pop_rounded_clip(GhGfx *g) {
 }
 
 extern "C" void gh_gfx_push_opacity(GhGfx *g, float opacity) {
-    if (!g || !g->dc) return;
+    if (!g || !g->dc || g->opacity_depth >= GH_CLIP_STACK_CAP) return;
+    if (opacity >= 0.998f) {
+        g->opacity_pushed[g->opacity_depth++] = 0;
+        return;
+    }
+    if (opacity < 0.0f) opacity = 0.0f;
+    float dip_w = (float)g->pixel_w * 96.0f / (g->dpi > 1.0f ? g->dpi : 96.0f);
+    float dip_h = (float)g->pixel_h * 96.0f / (g->dpi > 1.0f ? g->dpi : 96.0f);
     D2D1_LAYER_PARAMETERS1 lp;
-    lp.contentBounds = { -1e6f, -1e6f, 1e6f, 1e6f };
+    lp.contentBounds = { 0.0f, 0.0f, dip_w, dip_h };
     lp.geometricMask = nullptr;
     lp.maskAntialiasMode = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
     lp.maskTransform = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
@@ -699,17 +729,20 @@ extern "C" void gh_gfx_push_opacity(GhGfx *g, float opacity) {
     lp.opacityBrush = nullptr;
     lp.layerOptions = D2D1_LAYER_OPTIONS1_NONE;
     g->dc->PushLayer(&lp, nullptr);
-    g->opacity_depth++;
+    g->opacity_pushed[g->opacity_depth++] = 1;
 }
 
 extern "C" void gh_gfx_pop_opacity(GhGfx *g) {
     if (!g || !g->dc || g->opacity_depth <= 0) return;
-    g->dc->PopLayer();
     g->opacity_depth--;
+    if (g->opacity_pushed[g->opacity_depth]) {
+        g->dc->PopLayer();
+        g->opacity_pushed[g->opacity_depth] = 0;
+    }
 }
 
 extern "C" void gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float w, float h, float solid_until_frac, float bottom_alpha) {
-    if (!g || !g->dc) return;
+    if (!g || !g->dc || g->fade_depth >= GH_CLIP_STACK_CAP) return;
     if (solid_until_frac < 0.0f) solid_until_frac = 0.0f;
     if (solid_until_frac > 0.95f) solid_until_frac = 0.95f;
     if (bottom_alpha < 0.0f) bottom_alpha = 0.0f;
@@ -724,13 +757,16 @@ extern "C" void gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float
     stops[3].position = 1.0f;             stops[3].color = { 1.0f, 1.0f, 1.0f, bottom_alpha };
 
     ID2D1GradientStopCollection *col = nullptr;
-    if (FAILED(g->dc->CreateGradientStopCollection(stops, 4, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &col)) || !col) return;
+    if (FAILED(g->dc->CreateGradientStopCollection(stops, 4, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP, &col)) || !col) {
+        g->fade_brushes[g->fade_depth++] = nullptr;
+        return;
+    }
 
     D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES lgp = { { x, y }, { x, y + h } };
     ID2D1LinearGradientBrush *mask_brush = nullptr;
     if (SUCCEEDED(g->dc->CreateLinearGradientBrush(&lgp, nullptr, col, &mask_brush)) && mask_brush) {
         D2D1_LAYER_PARAMETERS1 lp;
-        lp.contentBounds = { x, y, x + w, y + h };
+        lp.contentBounds = clamp_to_viewport(g, x, y, w, h);
         lp.geometricMask = nullptr;
         lp.maskAntialiasMode = D2D1_ANTIALIAS_MODE_PER_PRIMITIVE;
         lp.maskTransform = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
@@ -738,16 +774,20 @@ extern "C" void gh_gfx_push_vertical_fade_mask(GhGfx *g, float x, float y, float
         lp.opacityBrush = mask_brush;
         lp.layerOptions = D2D1_LAYER_OPTIONS1_NONE;
         g->dc->PushLayer(&lp, nullptr);
-        g->fade_depth++;
-        mask_brush->Release();
+        g->fade_brushes[g->fade_depth++] = mask_brush;
+    } else {
+        g->fade_brushes[g->fade_depth++] = nullptr;
     }
     col->Release();
 }
 
 extern "C" void gh_gfx_pop_fade_mask(GhGfx *g) {
     if (!g || !g->dc || g->fade_depth <= 0) return;
-    g->dc->PopLayer();
     g->fade_depth--;
+    if (g->fade_brushes[g->fade_depth]) {
+        g->dc->PopLayer();
+        safe_release(&g->fade_brushes[g->fade_depth]);
+    }
 }
 
 /* ── Primitives ─────────────────────────────────────────────────────────── */
@@ -932,13 +972,13 @@ extern "C" void gh_gfx_draw_noise_grain(GhGfx *g, float x, float y, float w, flo
 
 extern "C" void gh_gfx_draw_soft_shadow(GhGfx *g, float x, float y, float w, float h, float r, float spread, float offset_y, float opacity) {
     if (!g || !g->dc || !g->solid_brush || opacity <= 0.005f) return;
-    /* 6-layer soft Gaussian-approximated concentric rounded shadow (ultra-fast GPU fill) */
-    static const int LAYERS = 6;
+    /* 4-layer soft concentric rounded shadow (fast GPU fill) */
+    static const int LAYERS = 4;
     for (int i = LAYERS; i >= 1; --i) {
         float t = (float)i / (float)LAYERS;
         float ex = spread * t;
         float ey = spread * t * 0.85f;
-        float a = opacity * (1.0f - t * 0.78f) * 0.26f;
+        float a = opacity * (1.0f - t * 0.74f) * 0.34f;
         uint32_t alpha_u8 = (uint32_t)(a * 255.0f);
         if (alpha_u8 > 255) alpha_u8 = 255;
         if (alpha_u8 == 0) continue;
@@ -1079,6 +1119,64 @@ extern "C" GhTextMetrics gh_gfx_measure_text(
 
 /* ── WIC Image Decoding -> ID2D1Bitmap1 ─────────────────────────────────── */
 
+static GhBitmap *wrap_d2d_bitmap(GhGfx *g, ID2D1Bitmap1 *bmp) {
+    if (!g || !g->dc || !bmp) return nullptr;
+    GhBitmap *out = (GhBitmap *)calloc(1, sizeof(GhBitmap));
+    if (!out) {
+        bmp->Release();
+        return nullptr;
+    }
+    D2D1_SIZE_F sz = bmp->GetSize();
+    out->bmp = bmp;
+    out->width = sz.width;
+    out->height = sz.height;
+
+    D2D1_BITMAP_BRUSH_PROPERTIES1 bbp;
+    bbp.extendModeX = D2D1_EXTEND_MODE_CLAMP;
+    bbp.extendModeY = D2D1_EXTEND_MODE_CLAMP;
+    bbp.interpolationMode = D2D1_INTERPOLATION_MODE_LINEAR;
+    g->dc->CreateBitmapBrush(bmp, &bbp, nullptr, &out->brush);
+    return out;
+}
+
+extern "C" GhBitmap *gh_gfx_begin_offscreen(GhGfx *g, uint32_t width, uint32_t height) {
+    if (!g || !g->dc || g->in_frame || g->in_offscreen || width == 0 || height == 0) return nullptr;
+
+    D2D1_BITMAP_PROPERTIES1 bp;
+    memset(&bp, 0, sizeof(bp));
+    bp.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    bp.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+    bp.dpiX = 96.0f;
+    bp.dpiY = 96.0f;
+    bp.bitmapOptions = D2D1_BITMAP_OPTIONS_TARGET;
+
+    ID2D1Bitmap1 *bmp = nullptr;
+    D2D1_SIZE_U sz = { width, height };
+    if (FAILED(g->dc->CreateBitmap(sz, nullptr, 0, &bp, &bmp)) || !bmp) return nullptr;
+
+    GhBitmap *out = wrap_d2d_bitmap(g, bmp);
+    if (!out) return nullptr;
+
+    g->dc->SetTarget(out->bmp);
+    g->dc->SetDpi(96.0f, 96.0f);
+    g->dc->BeginDraw();
+    D2D1_MATRIX_3X2_F ident = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
+    g->dc->SetTransform(&ident);
+    D2D1_COLOR_F zero = { 0.0f, 0.0f, 0.0f, 0.0f };
+    g->dc->Clear(&zero);
+    g->in_offscreen = 1;
+    return out;
+}
+
+extern "C" int32_t gh_gfx_end_offscreen(GhGfx *g) {
+    if (!g || !g->dc || !g->in_offscreen) return 0;
+    g->in_offscreen = 0;
+    HRESULT hr = g->dc->EndDraw();
+    g->dc->SetTarget(g->target_bmp);
+    g->dc->SetDpi(g->dpi, g->dpi);
+    return SUCCEEDED(hr) ? 1 : 0;
+}
+
 extern "C" GhBitmap *gh_gfx_decode_bitmap(GhGfx *g, const uint8_t *bytes, size_t len) {
     if (!g || !g->wic || !g->dc || !bytes || len == 0) return nullptr;
 
@@ -1121,27 +1219,19 @@ extern "C" GhBitmap *gh_gfx_decode_bitmap(GhGfx *g, const uint8_t *bytes, size_t
     conv->Release();
     if (FAILED(hr) || !bmp) return nullptr;
 
-    GhBitmap *out = (GhBitmap *)calloc(1, sizeof(GhBitmap));
-    if (!out) {
-        bmp->Release();
-        return nullptr;
-    }
-    D2D1_SIZE_F sz = bmp->GetSize();
-    out->bmp = bmp;
-    out->width = sz.width;
-    out->height = sz.height;
-    return out;
+    return wrap_d2d_bitmap(g, bmp);
 }
 
 extern "C" void gh_gfx_destroy_bitmap(GhBitmap *bmp) {
     if (!bmp) return;
+    safe_release(&bmp->brush);
     safe_release(&bmp->bmp);
     free(bmp);
 }
 
 extern "C" void gh_gfx_draw_bitmap_cover(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity) {
     if (!g || !g->dc || !bmp || !bmp->bmp || w <= 0.1f || h <= 0.1f || opacity <= 0.001f) return;
-    /* Aspect-preserving center-crop (object-fit: cover) */
+    /* Aspect-preserving center-crop (object-fit: cover, anchored slightly upper-center for hero framing) */
     float src_aspect = bmp->width / (bmp->height > 0.0f ? bmp->height : 1.0f);
     float dst_aspect = w / h;
     D2D1_RECT_F src = { 0.0f, 0.0f, bmp->width, bmp->height };
@@ -1152,10 +1242,52 @@ extern "C" void gh_gfx_draw_bitmap_cover(GhGfx *g, GhBitmap *bmp, float x, float
         src.right = ox + crop_w;
     } else {
         float crop_h = bmp->width / dst_aspect;
-        float oy = (bmp->height - crop_h) * 0.5f;
+        float oy = (bmp->height - crop_h) * 0.42f;
         src.top = oy;
         src.bottom = oy + crop_h;
     }
     D2D1_RECT_F dst = { x, y, x + w, y + h };
-    g->dc->DrawBitmap(bmp->bmp, &dst, opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, &src, nullptr);
+    g->dc->DrawBitmap(bmp->bmp, &dst, opacity, D2D1_INTERPOLATION_MODE_LINEAR, &src, nullptr);
+}
+
+extern "C" void gh_gfx_draw_bitmap_stretch(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity) {
+    if (!g || !g->dc || !bmp || !bmp->bmp || w <= 0.1f || h <= 0.1f || opacity <= 0.001f) return;
+    D2D1_RECT_F dst = { x, y, x + w, y + h };
+    g->dc->DrawBitmap(bmp->bmp, &dst, opacity, D2D1_INTERPOLATION_MODE_LINEAR, nullptr, nullptr);
+}
+
+extern "C" void gh_gfx_fill_rounded_bitmap_cover(
+    GhGfx *g, GhBitmap *bmp,
+    float x, float y, float w, float h, float r,
+    float zoom, float offset_x, float offset_y, float opacity
+) {
+    if (!g || !g->dc || !bmp || !bmp->brush || bmp->width <= 0.1f || bmp->height <= 0.1f || w <= 0.1f || h <= 0.1f || opacity <= 0.001f) return;
+    if (zoom < 1.0f) zoom = 1.0f;
+
+    /* Compute exact cover scale + parallax transform — ZERO PushLayer needed! */
+    float scale_x = (w * zoom) / bmp->width;
+    float scale_y = (h * zoom) / bmp->height;
+    float s = scale_x > scale_y ? scale_x : scale_y;
+    float drawn_w = bmp->width * s;
+    float drawn_h = bmp->height * s;
+    float max_ox = (drawn_w - w) * 0.5f;
+    float max_oy = (drawn_h - h) * 0.44f;
+    if (offset_x > max_ox) offset_x = max_ox;
+    if (offset_x < -max_ox) offset_x = -max_ox;
+    if (offset_y > max_oy) offset_y = max_oy;
+    if (offset_y < -max_oy) offset_y = -max_oy;
+    float dx = x + (w - drawn_w) * 0.5f + offset_x;
+    float dy = y + (h - drawn_h) * 0.44f + offset_y;
+
+    D2D1_MATRIX_3X2_F xf = { s, 0.0f, 0.0f, s, dx, dy };
+    bmp->brush->SetTransform(&xf);
+    bmp->brush->SetOpacity(opacity);
+
+    if (r > 0.25f) {
+        D2D1_ROUNDED_RECT rr = { { x, y, x + w, y + h }, r, r };
+        g->dc->FillRoundedRectangle(&rr, bmp->brush);
+    } else {
+        D2D1_RECT_F rc = { x, y, x + w, y + h };
+        g->dc->FillRectangle(&rc, bmp->brush);
+    }
 }

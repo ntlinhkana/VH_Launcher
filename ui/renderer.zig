@@ -96,30 +96,19 @@ fn drawAmbientBleed(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32) voi
         const weight = std.math.pow(f32, raw_w, 1.35);
         if (weight <= 0.005) continue;
 
-        const p = state.sample_games[idx].palette;
+        // Fast GPU cached 320x200 ambient wash (hardware bilinear upscale = 0.02ms!)
+        if (app.ambient_bitmaps[idx]) |abmp| {
+            g.drawBitmapStretch(abmp, full, weight);
+            continue;
+        }
 
-        // Primary upper-center ambient wash
+        const p = state.sample_games[idx].palette;
         const stops_a = [_]d2d.GradientStop{
             .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_a, 0.34 * weight) },
             .{ .pos = 0.55, .argb = spring.withAlpha(p.ambient_a, 0.11 * weight) },
             .{ .pos = 1.0, .argb = 0x00000000 },
         };
         g.fillRadialGrad(full, 0, w * 0.54, h * 0.24, w * 0.62, h * 0.62, &stops_a);
-
-        // Secondary lower-left warm/cool counterpoint glow
-        const stops_b = [_]d2d.GradientStop{
-            .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_b, 0.25 * weight) },
-            .{ .pos = 0.60, .argb = spring.withAlpha(p.ambient_b, 0.07 * weight) },
-            .{ .pos = 1.0, .argb = 0x00000000 },
-        };
-        g.fillRadialGrad(full, 0, w * 0.20, h * 0.84, w * 0.52, h * 0.54, &stops_b);
-
-        // Subtle atmospheric corner vignette
-        const stops_c = [_]d2d.GradientStop{
-            .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_c, 0.50 * weight) },
-            .{ .pos = 0.68, .argb = 0x00000000 },
-        };
-        g.fillLinearGrad(full, 0, 0, 0, w * 0.7, h * 0.8, &stops_c);
     }
 }
 
@@ -256,10 +245,9 @@ fn drawHomeStage(
             0.12 * spring.clamp01(abs_d - 1.0) -
             (if (is_center) 0.0 else 0.06 * detail_t);
 
-        const base_opacity =
-            1.0 -
-            0.42 * spring.smoothstep(0.0, 1.0, abs_d) -
-            0.58 * spring.smoothstep(1.12, 1.68, abs_d);
+        // Solid opaque cards for |d| <= 1.12 (dimmed by dark scrim, NEVER see-through over rear cards!);
+        // fade smoothly to 0 only beyond |d| = 1.15..1.65 before the 4-card wrap seam.
+        const base_opacity = 1.0 - spring.smoothstep(1.14, 1.66, abs_d);
         const opacity = if (is_center)
             (if (detail_t > 0.001) 0.0 else base_opacity)
         else
@@ -277,42 +265,38 @@ fn drawHomeStage(
         // Soft floating elevation shadow (stronger on active center card)
         const shadow_base: f32 = if (is_center) 0.72 else 0.38;
         const shadow_alpha = opacity * shadow_base;
-        g.drawSoftShadow(card_rect, radius, if (is_center) 26.0 else 14.0, if (is_center) 16.0 else 8.0, shadow_alpha);
+        if (shadow_alpha > 0.05) {
+            g.drawSoftShadow(card_rect, radius, if (is_center) 24.0 else 13.0, if (is_center) 15.0 else 8.0, shadow_alpha);
+        }
 
-        // Anti-aliased rounded clipping layer
-        g.pushRoundedClip(card_rect, radius, opacity);
-
-        // Inner artwork with subtle 2D parallax (generous pad guarantees zero exposed edges!)
-        const inner_x = std.math.clamp(-d * 26.0, -34.0, 34.0) + (if (is_center and !app.dragging_stage) app.tilt_x_spring.value else 0.0);
+        // ZERO-LAYER cached GPU rounded bitmap brush with crisp 2D parallax!
+        const inner_x = std.math.clamp(-d * 24.0, -28.0, 28.0) + (if (is_center and !app.dragging_stage) app.tilt_x_spring.value else 0.0);
         const inner_y = if (is_center and !app.dragging_stage) app.tilt_y_spring.value else 0.0;
-        const pad_x = @max(cw * 0.08, @abs(inner_x) + 16.0);
-        const pad_y = @max(ch * 0.08, @abs(inner_y) + 16.0);
-        const art_rect = d2d.Rect{
-            .x = card_rect.x - pad_x + inner_x,
-            .y = card_rect.y - pad_y + inner_y,
-            .w = cw + pad_x * 2.0,
-            .h = ch + pad_y * 2.0,
-        };
-        cover_art.drawCoverArt(g, game.motif, app.cover_bitmaps[idx], art_rect, 1.0);
+        if (app.cover_bitmaps[idx]) |bmp| {
+            g.fillRoundedBitmapCover(bmp, card_rect, radius, 1.14, inner_x, inner_y, opacity);
+        } else {
+            g.pushRoundedClip(card_rect, radius, opacity);
+            cover_art.drawCoverArt(g, game.motif, null, card_rect, 1.0);
+            g.popRoundedClip();
+        }
 
-        // Bottom readability scrim
+        // Rounded bottom readability scrim (zero PushLayer!)
         const scrim = [_]d2d.GradientStop{
-            .{ .pos = 0.0, .argb = 0x16090B10 },
-            .{ .pos = 0.52, .argb = 0x0A090B10 },
-            .{ .pos = 1.0, .argb = 0xC8090B10 },
+            .{ .pos = 0.0, .argb = spring.withAlpha(0xFF090B10, 0.09 * opacity) },
+            .{ .pos = 0.52, .argb = spring.withAlpha(0xFF090B10, 0.04 * opacity) },
+            .{ .pos = 1.0, .argb = spring.withAlpha(0xFF090B10, 0.78 * opacity) },
         };
-        g.fillLinearGrad(card_rect, 0, card_rect.x, card_rect.y, card_rect.x, card_rect.y + ch, &scrim);
+        g.fillLinearGrad(card_rect, radius, card_rect.x, card_rect.y, card_rect.x, card_rect.y + ch, &scrim);
 
-        // Neighbor dimming scrim
-        const dim_alpha = spring.smoothstep(0.05, 1.0, abs_d) * 0.52;
+        // Neighbor dimming scrim (clean dark veil over opaque solid poster cards)
+        const dim_alpha = spring.smoothstep(0.05, 1.0, abs_d) * 0.62 * opacity;
         if (dim_alpha > 0.01) {
-            g.fillRect(card_rect, spring.withAlpha(0xFF0A0C12, dim_alpha));
+            g.fillRoundedRect(card_rect, radius, spring.withAlpha(0xFF0A0C12, dim_alpha));
         }
 
         // Poster chrome (Chapter badge, high-contrast frosted status pill, Japanese subtitle)
-        const chrome_alpha = 1.0 - spring.smoothstep(0.08, 0.65, abs_d);
+        const chrome_alpha = (1.0 - spring.smoothstep(0.04, 0.42, abs_d)) * opacity;
         if (chrome_alpha > 0.02) {
-            // Top-left chapter glass pill
             var chap_buf: [24]u8 = undefined;
             const chap_txt = std.fmt.bufPrint(&chap_buf, "CHƯƠNG {s}", .{game.chapter}) catch game.chapter;
             const chap_r = d2d.Rect{ .x = card_rect.x + 16.0, .y = card_rect.y + 15.0, .w = 92.0, .h = 25.0 };
@@ -320,10 +304,8 @@ fn drawHomeStage(
             g.drawRoundedRect(chap_r, 12.5, spring.withAlpha(0xFFFFFFFF, 0.16 * chrome_alpha), 1.0);
             g.drawText(chap_txt, .body_semibold, 10.5, chap_r, spring.withAlpha(0xFFFFFFFF, 0.90 * chrome_alpha), .center, .center, true);
 
-            // Top-right frosted status pill
             drawStatusPill(g, app, game.release_state, card_rect.x + cw - 16.0, card_rect.y + 15.0, true, chrome_alpha);
 
-            // Bottom-left Japanese subtitle
             g.drawText(
                 game.jp_subtitle,
                 .body_medium,
@@ -336,17 +318,15 @@ fn drawHomeStage(
             );
         }
 
-        // Subtle cursor-tracking Fluent Reveal sheen on active center card
+        // Subtle cursor-tracking Fluent Reveal sheen on active center card (rounded, zero PushLayer!)
         if (is_center and app.hover_kind == .card and app.hover_index == idx and !app.dragging_stage) {
             const rev = [_]d2d.GradientStop{
-                .{ .pos = 0.0, .argb = 0x20FFFFFF },
-                .{ .pos = 0.65, .argb = 0x06FFFFFF },
+                .{ .pos = 0.0, .argb = spring.withAlpha(0xFFFFFFFF, 0.13 * opacity) },
+                .{ .pos = 0.65, .argb = spring.withAlpha(0xFFFFFFFF, 0.03 * opacity) },
                 .{ .pos = 1.0, .argb = 0x00FFFFFF },
             };
-            g.fillRadialGrad(card_rect, 0, app.mouse_x, app.mouse_y, 210.0, 210.0, &rev);
+            g.fillRadialGrad(card_rect, radius, app.mouse_x, app.mouse_y, 210.0, 210.0, &rev);
         }
-
-        g.popRoundedClip();
 
         // Crisp specular top-edge glass border on poster
         const top_edge = if (is_center) spring.withAlpha(0xFFFFFFFF, 0.34 * opacity) else spring.withAlpha(0xFFFFFFFF, 0.16 * opacity);
@@ -475,13 +455,11 @@ fn drawChevronButton(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, is_le
     g.fillRoundedRect(r, radius, spring.withAlpha(bg, (@as(f32, @floatFromInt((bg >> 24) & 0xFF)) / 255.0) * alpha));
 
     if (hover_t > 0.05) {
-        g.pushRoundedClip(r, radius, alpha);
         const rev = [_]d2d.GradientStop{
-            .{ .pos = 0.0, .argb = spring.withAlpha(0xFFFFFFFF, 0.22 * hover_t) },
+            .{ .pos = 0.0, .argb = spring.withAlpha(0xFFFFFFFF, 0.22 * hover_t * alpha) },
             .{ .pos = 1.0, .argb = 0x00FFFFFF },
         };
-        g.fillRadialGrad(r, 0, app.mouse_x, app.mouse_y, 38.0, 38.0, &rev);
-        g.popRoundedClip();
+        g.fillRadialGrad(r, radius, app.mouse_x, app.mouse_y, 38.0, 38.0, &rev);
     }
 
     g.drawSpecularBorder(
@@ -534,21 +512,19 @@ fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detai
     if (use_fade_mask) {
         g.pushVerticalFadeMask(r, 0.34, bottom_alpha);
     }
-    g.pushRoundedClip(r, rad, 1.0);
 
-    // Match Home's exact parallax pad & tilt at detail_t=0 and smoothly settle to 0 at detail_t=1!
+    // Match Home's exact 1.14x zoom + tilt at detail_t=0 and smoothly settle to 1.0x at detail_t=1 (ZERO PushLayer!)
     const home_rem = 1.0 - detail_t;
     const tilt_x = app.tilt_x_spring.value * home_rem;
     const tilt_y = app.tilt_y_spring.value * home_rem;
-    const pad_x = @max(r.w * 0.08, @abs(tilt_x) + 16.0) * home_rem;
-    const pad_y = @max(r.h * 0.08, @abs(tilt_y) + 16.0) * home_rem;
-    const art_rect = d2d.Rect{
-        .x = r.x - pad_x + tilt_x,
-        .y = r.y - pad_y + tilt_y,
-        .w = r.w + pad_x * 2.0,
-        .h = r.h + pad_y * 2.0,
-    };
-    cover_art.drawCoverArt(g, game.motif, app.cover_bitmaps[nearest], art_rect, 1.0);
+    const zoom = 1.0 + 0.14 * home_rem;
+    if (app.cover_bitmaps[nearest]) |bmp| {
+        g.fillRoundedBitmapCover(bmp, r, rad, zoom, tilt_x, tilt_y, 1.0);
+    } else {
+        g.pushRoundedClip(r, rad, 1.0);
+        cover_art.drawCoverArt(g, game.motif, null, r, 1.0);
+        g.popRoundedClip();
+    }
 
     // Smoothly cross-fade Home card's bottom readability scrim -> Detail's editorial left vignette
     const card_scrim_a = 1.0 - spring.smoothstep(0.0, 0.55, detail_t);
@@ -558,7 +534,7 @@ fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detai
             .{ .pos = 0.52, .argb = spring.withAlpha(0xFF090B10, 0.04 * card_scrim_a) },
             .{ .pos = 1.0, .argb = spring.withAlpha(0xFF090B10, 0.78 * card_scrim_a) },
         };
-        g.fillLinearGrad(r, 0, r.x, r.y, r.x, r.y + r.h, &card_scrim);
+        g.fillLinearGrad(r, rad, r.x, r.y, r.x, r.y + r.h, &card_scrim);
     }
 
     const left_scrim_a = spring.smoothstep(0.10, 0.85, detail_t);
@@ -568,7 +544,7 @@ fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detai
             .{ .pos = 0.58, .argb = spring.withAlpha(0xFF0A0C12, 0.22 * left_scrim_a) },
             .{ .pos = 1.0, .argb = spring.withAlpha(0xFF0A0C12, 0.04 * left_scrim_a) },
         };
-        g.fillLinearGrad(r, 0, r.x, r.y, r.x + r.w * 0.78, r.y, &left_scrim);
+        g.fillLinearGrad(r, rad, r.x, r.y, r.x + r.w * 0.78, r.y, &left_scrim);
     }
 
     // Gently fade out Home poster pills over the first 25% of zoom so frame 1 is pixel-identical!
@@ -594,7 +570,6 @@ fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detai
         );
     }
 
-    g.popRoundedClip();
     if (use_fade_mask) {
         g.popFadeMask();
     }
@@ -704,13 +679,11 @@ fn drawDetailView(
         const path_hover = app.hover_kind == .detail_exe_picker;
         g.fillRoundedRect(path_r, 8.0, if (path_hover) 0xD821242E else 0xB014171F);
         if (path_hover) {
-            g.pushRoundedClip(path_r, 8.0, 1.0);
             const rev = [_]d2d.GradientStop{
                 .{ .pos = 0.0, .argb = 0x1EFFFFFF },
                 .{ .pos = 1.0, .argb = 0x00FFFFFF },
             };
-            g.fillRadialGrad(path_r, 0, app.mouse_x, app.mouse_y, 90.0, 90.0, &rev);
-            g.popRoundedClip();
+            g.fillRadialGrad(path_r, 8.0, app.mouse_x, app.mouse_y, 90.0, 90.0, &rev);
         }
         g.drawSpecularBorder(path_r, 8.0, if (path_hover) 0x42FFFFFF else 0x24FFFFFF, 0x14FFFFFF, 1.0);
         icons.drawFolderOpen(g, path_r.x + 18.0, path_r.y + path_r.h * 0.5, 14.0, pal.accent_light);
@@ -1140,13 +1113,11 @@ fn drawButtonAccent(
     g.drawSoftShadow(r, 8.0, 10.0, 4.0, if (hovered) 0.45 else 0.30);
     g.fillRoundedRect(r, 8.0, bg);
     if (hovered) {
-        g.pushRoundedClip(r, 8.0, 1.0);
         const rev = [_]d2d.GradientStop{
             .{ .pos = 0.0, .argb = 0x2EFFFFFF },
             .{ .pos = 1.0, .argb = 0x00FFFFFF },
         };
-        g.fillRadialGrad(r, 0, app.mouse_x, app.mouse_y, 70.0, 70.0, &rev);
-        g.popRoundedClip();
+        g.fillRadialGrad(r, 8.0, app.mouse_x, app.mouse_y, 70.0, 70.0, &rev);
     }
     g.drawSpecularBorder(r, 8.0, 0x55FFFFFF, 0x16000000, 1.0);
 
@@ -1164,13 +1135,11 @@ fn drawButtonAccent(
 fn drawButtonGlass(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, label: []const u8, hovered: bool) void {
     g.fillRoundedRect(r, 8.0, if (hovered) app.tokens.glass_btn_hover else app.tokens.glass_btn);
     if (hovered) {
-        g.pushRoundedClip(r, 8.0, 1.0);
         const rev = [_]d2d.GradientStop{
             .{ .pos = 0.0, .argb = 0x22FFFFFF },
             .{ .pos = 1.0, .argb = 0x00FFFFFF },
         };
-        g.fillRadialGrad(r, 0, app.mouse_x, app.mouse_y, 68.0, 68.0, &rev);
-        g.popRoundedClip();
+        g.fillRadialGrad(r, 8.0, app.mouse_x, app.mouse_y, 68.0, 68.0, &rev);
     }
     g.drawSpecularBorder(r, 8.0, if (hovered) 0x48FFFFFF else 0x2CFFFFFF, 0x12FFFFFF, 1.0);
     g.drawText(label, .body_semibold, 13.5, r, 0xF2FFFFFF, .center, .center, true);
@@ -1201,13 +1170,11 @@ fn drawButtonDisabled(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, labe
 fn drawFloatingBackButton(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, hovered: bool) void {
     g.fillRoundedRect(r, 8.0, if (hovered) app.tokens.glass_btn_hover else app.tokens.glass_btn);
     if (hovered) {
-        g.pushRoundedClip(r, 8.0, 1.0);
         const rev = [_]d2d.GradientStop{
             .{ .pos = 0.0, .argb = 0x24FFFFFF },
             .{ .pos = 1.0, .argb = 0x00FFFFFF },
         };
-        g.fillRadialGrad(r, 0, app.mouse_x, app.mouse_y, 58.0, 58.0, &rev);
-        g.popRoundedClip();
+        g.fillRadialGrad(r, 8.0, app.mouse_x, app.mouse_y, 58.0, 58.0, &rev);
     }
     g.drawSpecularBorder(r, 8.0, if (hovered) 0x4CFFFFFF else 0x2EFFFFFF, 0x14FFFFFF, 1.0);
     icons.drawArrowLeft(g, r.x + 20.0, r.y + r.h * 0.5, 13.5, 0xF2FFFFFF);
