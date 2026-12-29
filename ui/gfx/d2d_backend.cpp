@@ -1177,6 +1177,158 @@ extern "C" int32_t gh_gfx_end_offscreen(GhGfx *g) {
     return SUCCEEDED(hr) ? 1 : 0;
 }
 
+static uint32_t hsv_to_argb(float h, float s, float v) {
+    while (h < 0.0f) h += 360.0f;
+    while (h >= 360.0f) h -= 360.0f;
+    if (s < 0.0f) s = 0.0f; if (s > 1.0f) s = 1.0f;
+    if (v < 0.0f) v = 0.0f; if (v > 1.0f) v = 1.0f;
+    float c = v * s;
+    float x = c * (1.0f - fabsf(fmodf(h / 60.0f, 2.0f) - 1.0f));
+    float m = v - c;
+    float r = 0, gr = 0, b = 0;
+    if (h < 60.0f)       { r = c; gr = x; b = 0; }
+    else if (h < 120.0f) { r = x; gr = c; b = 0; }
+    else if (h < 180.0f) { r = 0; gr = c; b = x; }
+    else if (h < 240.0f) { r = 0; gr = x; b = c; }
+    else if (h < 300.0f) { r = x; gr = 0; b = c; }
+    else                 { r = c; gr = 0; b = x; }
+    uint32_t ri = (uint32_t)((r + m) * 255.0f + 0.5f);
+    uint32_t gi = (uint32_t)((gr + m) * 255.0f + 0.5f);
+    uint32_t bi = (uint32_t)((b + m) * 255.0f + 0.5f);
+    if (ri > 255) ri = 255; if (gi > 255) gi = 255; if (bi > 255) bi = 255;
+    return 0xFF000000u | (ri << 16) | (gi << 8) | bi;
+}
+
+static void rgb_to_hsv(float r, float g, float b, float *h, float *s, float *v) {
+    float mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    float mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    float d = mx - mn;
+    *v = mx;
+    *s = (mx > 0.0001f) ? (d / mx) : 0.0f;
+    if (d <= 0.0001f) { *h = 215.0f; return; }
+    if (mx == r)      *h = 60.0f * fmodf((g - b) / d, 6.0f);
+    else if (mx == g) *h = 60.0f * (((b - r) / d) + 2.0f);
+    else              *h = 60.0f * (((r - g) / d) + 4.0f);
+    if (*h < 0.0f) *h += 360.0f;
+}
+
+static void extract_palette_from_wic(IWICImagingFactory *wic, IWICBitmapSource *src, uint32_t out_pal[6]) {
+    /* Defaults in case image is pure monochrome */
+    out_pal[0] = 0xFF1A6EE8; /* accent */
+    out_pal[1] = 0xFF2B7FFF; /* accent_hover */
+    out_pal[2] = 0xFF70CCFF; /* accent_light */
+    out_pal[3] = 0xFF1D6CE0; /* ambient_a */
+    out_pal[4] = 0xFF7A2E68; /* ambient_b */
+    out_pal[5] = 0xFF0A1426; /* ambient_c */
+    if (!wic || !src) return;
+
+    IWICBitmapScaler *scaler = nullptr;
+    if (FAILED(wic->CreateBitmapScaler(&scaler)) || !scaler) return;
+    const UINT SW = 16, SH = 9;
+    HRESULT hr = scaler->Initialize(src, SW, SH, WICBitmapInterpolationModeLinear);
+    uint8_t px[SW * SH * 4];
+    if (SUCCEEDED(hr)) {
+        hr = scaler->CopyPixels(nullptr, SW * 4, sizeof(px), px);
+    }
+    scaler->Release();
+    if (FAILED(hr)) return;
+
+    /* 12-bin vibrant hue histogram to find primary & complementary secondary hues */
+    float bin_w[12];
+    float bin_h[12];
+    float bin_s[12];
+    memset(bin_w, 0, sizeof(bin_w));
+    memset(bin_h, 0, sizeof(bin_h));
+    memset(bin_s, 0, sizeof(bin_s));
+
+    for (UINT i = 0; i < SW * SH; ++i) {
+        float b = (float)px[i * 4 + 0] / 255.0f;
+        float g = (float)px[i * 4 + 1] / 255.0f;
+        float r = (float)px[i * 4 + 2] / 255.0f;
+        float h, s, v;
+        rgb_to_hsv(r, g, b, &h, &s, &v);
+        if (s < 0.14f || v < 0.14f) continue;
+        float weight = s * (0.4f + 0.6f * v);
+        int bin = ((int)(h / 30.0f)) % 12;
+        if (bin < 0) bin += 12;
+        bin_w[bin] += weight;
+        bin_h[bin] += h * weight;
+        bin_s[bin] += s * weight;
+    }
+
+    int best1 = -1, best2 = -1;
+    for (int i = 0; i < 12; ++i) {
+        if (bin_w[i] > 0.05f && (best1 < 0 || bin_w[i] > bin_w[best1])) best1 = i;
+    }
+    if (best1 < 0) return;
+    float h1 = bin_h[best1] / bin_w[best1];
+    float s1 = bin_s[best1] / bin_w[best1];
+
+    for (int i = 0; i < 12; ++i) {
+        if (i == best1) continue;
+        int dist = abs(i - best1);
+        if (dist > 6) dist = 12 - dist;
+        if (dist < 2) continue;
+        if (bin_w[i] > 0.05f && (best2 < 0 || bin_w[i] > bin_w[best2])) best2 = i;
+    }
+    float h2 = (best2 >= 0) ? (bin_h[best2] / bin_w[best2]) : fmodf(h1 + 42.0f, 360.0f);
+
+    /* Clamp saturation & value for crisp Fluent 2 dark-mode button contrast & luminous text accent */
+    float acc_s = s1 < 0.52f ? 0.52f : (s1 > 0.84f ? 0.84f : s1);
+    float acc_v = 0.72f;
+    if (h1 >= 42.0f && h1 <= 165.0f) acc_v = 0.60f; /* keep greens/yellows rich for crisp white CTA text */
+
+    out_pal[0] = hsv_to_argb(h1, acc_s, acc_v);                 /* accent */
+    out_pal[1] = hsv_to_argb(h1, acc_s, acc_v + 0.10f);         /* accent_hover */
+    out_pal[2] = hsv_to_argb(h1, acc_s * 0.62f, 0.98f);         /* accent_light */
+    out_pal[3] = hsv_to_argb(h1, acc_s * 0.90f, 0.80f);         /* ambient_a */
+    out_pal[4] = hsv_to_argb(h2, 0.68f, 0.72f);                 /* ambient_b */
+    out_pal[5] = hsv_to_argb(h1, 0.55f, 0.15f);                 /* ambient_c */
+}
+
+extern "C" GhBitmap *gh_gfx_decode_bitmap_file_with_palette(GhGfx *g, const char *path_utf8, uint32_t out_palette_6[6]) {
+    if (!g || !g->wic || !g->dc || !path_utf8 || path_utf8[0] == '\0') return nullptr;
+    wchar_t wpath[1024];
+    if (utf8_to_wide(path_utf8, strlen(path_utf8), wpath, 1024) <= 0) return nullptr;
+
+    IWICBitmapDecoder *decoder = nullptr;
+    HRESULT hr = g->wic->CreateDecoderFromFilename(wpath, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnLoad, &decoder);
+    if (FAILED(hr) || !decoder) return nullptr;
+
+    IWICBitmapFrameDecode *frame = nullptr;
+    hr = decoder->GetFrame(0, &frame);
+    decoder->Release();
+    if (FAILED(hr) || !frame) return nullptr;
+
+    IWICFormatConverter *conv = nullptr;
+    hr = g->wic->CreateFormatConverter(&conv);
+    if (SUCCEEDED(hr) && conv) {
+        hr = conv->Initialize(frame, GH_WIC_32BPP_PBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeMedianCut);
+    }
+    frame->Release();
+    if (FAILED(hr) || !conv) {
+        safe_release(&conv);
+        return nullptr;
+    }
+
+    if (out_palette_6) {
+        extract_palette_from_wic(g->wic, conv, out_palette_6);
+    }
+
+    ID2D1Bitmap1 *bmp = nullptr;
+    D2D1_BITMAP_PROPERTIES1 bp;
+    memset(&bp, 0, sizeof(bp));
+    bp.pixelFormat.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    bp.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+    bp.dpiX = 96.0f;
+    bp.dpiY = 96.0f;
+    hr = g->dc->CreateBitmapFromWicBitmap(conv, &bp, &bmp);
+    conv->Release();
+    if (FAILED(hr) || !bmp) return nullptr;
+
+    return wrap_d2d_bitmap(g, bmp);
+}
+
 extern "C" GhBitmap *gh_gfx_decode_bitmap(GhGfx *g, const uint8_t *bytes, size_t len) {
     if (!g || !g->wic || !g->dc || !bytes || len == 0) return nullptr;
 

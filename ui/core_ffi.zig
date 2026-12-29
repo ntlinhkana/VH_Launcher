@@ -14,6 +14,16 @@ pub const GH_ERR_INVALID_ARG: i32 = -1;
 pub const GH_ERR_BUFFER_TOO_SMALL: i32 = -2;
 pub const GH_ERR_UNSAFE_PATH: i32 = -3;
 
+pub const GH_STAGE_PREPARE: i32 = 1;
+pub const GH_STAGE_DOWNLOAD: i32 = 2;
+pub const GH_STAGE_VERIFY: i32 = 3;
+pub const GH_STAGE_EXTRACT: i32 = 4;
+pub const GH_STAGE_BACKUP: i32 = 5;
+pub const GH_STAGE_APPLY: i32 = 6;
+pub const GH_STAGE_ROLLBACK: i32 = 7;
+pub const GH_STAGE_RESTORE: i32 = 8;
+pub const GH_STAGE_COMPLETE: i32 = 9;
+
 pub const ProgressCallback = ?*const fn (
     stage: i32,
     percent: i32,
@@ -54,6 +64,18 @@ pub const OwnedCoreString = struct {
     }
 };
 
+pub const CallResult = union(enum) {
+    ok: ?OwnedCoreString,
+    err: OwnedCoreString,
+
+    pub fn deinit(self: CallResult) void {
+        switch (self) {
+            .ok => |opt| if (opt) |s| s.deinit(),
+            .err => |e| e.deinit(),
+        }
+    }
+};
+
 pub const CoreApi = struct {
     module: HMODULE,
     abi_version_fn: FnAbiVersion,
@@ -79,6 +101,7 @@ pub const CoreApi = struct {
     run_steam_fn: FnRun1,
     get_portable_update_info_json_fn: FnGetJson1,
     install_portable_update_json_fn: FnPortableUpdate,
+    fetch_cover_file_fn: FnGetJson1,
 
     pub fn loadDefault() !CoreApi {
         var exe_buf: [1024]u16 = undefined;
@@ -131,6 +154,7 @@ pub const CoreApi = struct {
             .run_steam_fn = try lookup(FnRun1, mod, "gh_core_run_steam"),
             .get_portable_update_info_json_fn = try lookup(FnGetJson1, mod, "gh_core_get_portable_update_info_json"),
             .install_portable_update_json_fn = try lookup(FnPortableUpdate, mod, "gh_core_install_portable_update_json"),
+            .fetch_cover_file_fn = try lookup(FnGetJson1, mod, "gh_core_fetch_cover_file"),
         };
 
         if (api.abi_version_fn() != GH_ABI_VERSION) {
@@ -156,11 +180,35 @@ pub const CoreApi = struct {
         return self.ping_fn(a, b);
     }
 
+    fn copyErr(self: *const CoreApi, err_ptr: ?[*:0]u8, out_err_buf: ?[]u8) []const u8 {
+        if (err_ptr) |p| {
+            defer self.free_string_fn(p);
+            const s = std.mem.span(p);
+            if (out_err_buf) |buf| {
+                const n = @min(s.len, buf.len);
+                @memcpy(buf[0..n], s[0..n]);
+                return buf[0..n];
+            }
+        }
+        return "";
+    }
+
     pub fn initCore(self: *const CoreApi, app_data_override: ?[*:0]const u8, bundled_cfg: ?[*:0]const u8, force_json: bool) !void {
         var err_ptr: ?[*:0]u8 = null;
         const rc = self.init_fn(app_data_override, bundled_cfg, if (force_json) 1 else 0, &err_ptr);
         if (err_ptr) |p| self.free_string_fn(p);
         if (rc != GH_OK) return error.CoreInitFailed;
+    }
+
+    pub fn initCoreWithMsg(self: *const CoreApi, app_data_override: ?[*:0]const u8, bundled_cfg: ?[*:0]const u8, force_json: bool, err_buf: []u8) ?[]const u8 {
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.init_fn(app_data_override, bundled_cfg, if (force_json) 1 else 0, &err_ptr);
+        if (rc == GH_OK) {
+            if (err_ptr) |p| self.free_string_fn(p);
+            return null;
+        }
+        const msg = self.copyErr(err_ptr, err_buf);
+        return if (msg.len > 0) msg else "Không thể khởi tạo lõi GekkaHimaCore.";
     }
 
     pub fn isPortable(self: *const CoreApi) bool {
@@ -173,6 +221,32 @@ pub const CoreApi = struct {
 
     pub fn validateSubpath(self: *const CoreApi, input: [*:0]const u8, out_buf: []u8) i32 {
         return self.validate_subpath_fn(input, out_buf.ptr, out_buf.len);
+    }
+
+    pub fn getGamesJson(self: *const CoreApi, err_buf: []u8) !OwnedCoreString {
+        var out_ptr: ?[*:0]u8 = null;
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.get_games_json_fn(&out_ptr, &err_ptr);
+        if (rc != GH_OK or out_ptr == null) {
+            if (out_ptr) |p| self.free_string_fn(p);
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+        return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
+    }
+
+    pub fn getGameVersionsJson(self: *const CoreApi, slug: [*:0]const u8, err_buf: []u8) !OwnedCoreString {
+        var out_ptr: ?[*:0]u8 = null;
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.get_game_versions_json_fn(slug, &out_ptr, &err_ptr);
+        if (rc != GH_OK or out_ptr == null) {
+            if (out_ptr) |p| self.free_string_fn(p);
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+        return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
     }
 
     pub fn setUiState(self: *const CoreApi, key: [*:0]const u8, val: [*:0]const u8) !void {
@@ -217,6 +291,107 @@ pub const CoreApi = struct {
         if (out_ptr) |p| return .{ .ptr = p, .free_fn = self.free_string_fn };
         return null;
     }
+
+    pub fn installPatchJson(
+        self: *const CoreApi,
+        game_id: [*:0]const u8,
+        game_exe: [*:0]const u8,
+        cancel_flag: ?*i32,
+        progress_cb: ProgressCallback,
+        user_data: ?*anyopaque,
+        err_buf: []u8,
+    ) !OwnedCoreString {
+        var out_ptr: ?[*:0]u8 = null;
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.install_patch_json_fn(game_id, game_exe, cancel_flag, progress_cb, user_data, &out_ptr, &err_ptr);
+        if (rc != GH_OK or out_ptr == null) {
+            if (out_ptr) |p| self.free_string_fn(p);
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+        return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
+    }
+
+    pub fn uninstallPatchJson(
+        self: *const CoreApi,
+        game_id: [*:0]const u8,
+        game_exe: [*:0]const u8,
+        cancel_flag: ?*i32,
+        progress_cb: ProgressCallback,
+        user_data: ?*anyopaque,
+        err_buf: []u8,
+    ) !OwnedCoreString {
+        var out_ptr: ?[*:0]u8 = null;
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.uninstall_patch_json_fn(game_id, game_exe, cancel_flag, progress_cb, user_data, &out_ptr, &err_ptr);
+        if (rc != GH_OK or out_ptr == null) {
+            if (out_ptr) |p| self.free_string_fn(p);
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+        return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
+    }
+
+    pub fn runGame(self: *const CoreApi, game_id: [*:0]const u8, err_buf: []u8) !void {
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.run_game_fn(game_id, &err_ptr);
+        if (rc != GH_OK) {
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+    }
+
+    pub fn runSteam(self: *const CoreApi, steam_id: [*:0]const u8, err_buf: []u8) !void {
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.run_steam_fn(steam_id, &err_ptr);
+        if (rc != GH_OK) {
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+    }
+
+    pub fn getPortableUpdateInfoJson(self: *const CoreApi, cur_ver: [*:0]const u8, err_buf: []u8) !OwnedCoreString {
+        var out_ptr: ?[*:0]u8 = null;
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.get_portable_update_info_json_fn(cur_ver, &out_ptr, &err_ptr);
+        if (rc != GH_OK or out_ptr == null) {
+            if (out_ptr) |p| self.free_string_fn(p);
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+        return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
+    }
+
+    pub fn installPortableUpdateJson(self: *const CoreApi, cur_ver: [*:0]const u8, cancel_flag: ?*i32, err_buf: []u8) !OwnedCoreString {
+        var out_ptr: ?[*:0]u8 = null;
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.install_portable_update_json_fn(cur_ver, cancel_flag, &out_ptr, &err_ptr);
+        if (rc != GH_OK or out_ptr == null) {
+            if (out_ptr) |p| self.free_string_fn(p);
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+        return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
+    }
+
+    pub fn fetchCoverFile(self: *const CoreApi, url: [*:0]const u8, err_buf: []u8) !OwnedCoreString {
+        var out_ptr: ?[*:0]u8 = null;
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.fetch_cover_file_fn(url, &out_ptr, &err_ptr);
+        if (rc != GH_OK or out_ptr == null) {
+            if (out_ptr) |p| self.free_string_fn(p);
+            _ = self.copyErr(err_ptr, err_buf);
+            return error.CoreOperationFailed;
+        }
+        if (err_ptr) |p| self.free_string_fn(p);
+        return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
+    }
 };
 
 fn lookup(comptime T: type, mod: HMODULE, name: [*:0]const u8) !T {
@@ -235,10 +410,11 @@ test "CoreApi loads FPC 3.2.4 gekkahima_core.dll ABI v2 and verifies storage rou
     var buf: [128]u8 = undefined;
     try std.testing.expectEqual(GH_OK, core.validateSubpath("game/tl/vietnamese", &buf));
     try std.testing.expectEqualStrings("game/tl/vietnamese", std.mem.sliceTo(&buf, 0));
+    try std.testing.expectEqual(GH_OK, core.validateSubpath("bak/", &buf));
+    try std.testing.expectEqualStrings("bak", std.mem.sliceTo(&buf, 0));
     try std.testing.expectEqual(GH_ERR_UNSAFE_PATH, core.validateSubpath("../escape", &buf));
     try std.testing.expectEqual(GH_ERR_UNSAFE_PATH, core.validateSubpath("C:drive", &buf));
 
-    // Initialize against an isolated temp folder using winsqlite3.dll
     const tmp_appdata = ".zig-cache\\zig-ffi-test-appdata";
     try core.initCore(tmp_appdata, null, false);
     try std.testing.expect(core.storageUsesSqlite());

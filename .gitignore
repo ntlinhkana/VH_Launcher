@@ -4,6 +4,7 @@ core/out/
 core/tests/
 ui/tests.zig
 ui-preview/
+config/
 *.ppu
 *.o
 *.or

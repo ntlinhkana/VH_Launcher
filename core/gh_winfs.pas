@@ -144,8 +144,8 @@ end;
 
 function GhValidateSubpath(const Subpath: UTF8String; out ErrorCode: Int32): UTF8String;
 var
-  I, StartIdx: SizeInt;
-  Part: UTF8String;
+  Trimmed, Part, Clean: UTF8String;
+  I, StartIdx, EndLen: SizeInt;
 begin
   ErrorCode := GH_OK;
   if Length(Subpath) = 0 then
@@ -166,22 +166,36 @@ begin
     end;
   end;
 
-  StartIdx := 1;
-  for I := 1 to Length(Subpath) + 1 do
+  // Strip trailing forward slashes (matches Rust Path::new("bak/").components())
+  EndLen := Length(Subpath);
+  while (EndLen > 0) and (Subpath[EndLen] = '/') do
+    Dec(EndLen);
+  if EndLen = 0 then
   begin
-    if (I > Length(Subpath)) or (Subpath[I] = '/') then
+    ErrorCode := GH_ERR_UNSAFE_PATH;
+    Exit('');
+  end;
+  Trimmed := Copy(Subpath, 1, EndLen);
+
+  Clean := '';
+  StartIdx := 1;
+  for I := 1 to Length(Trimmed) + 1 do
+  begin
+    if (I > Length(Trimmed)) or (Trimmed[I] = '/') then
     begin
-      Part := Copy(Subpath, StartIdx, I - StartIdx);
+      Part := Copy(Trimmed, StartIdx, I - StartIdx);
       if (Part = '') or (Part = '.') or (Part = '..') then
       begin
         ErrorCode := GH_ERR_UNSAFE_PATH;
         Exit('');
       end;
+      if Clean <> '' then Clean := Clean + '/';
+      Clean := Clean + Part;
       StartIdx := I + 1;
     end;
   end;
 
-  Result := Subpath;
+  Result := Clean;
 end;
 
 function GhSafeJoin(const Root, Relative: UTF8String; out Joined: UTF8String; out ErrMsg: UTF8String): Boolean;

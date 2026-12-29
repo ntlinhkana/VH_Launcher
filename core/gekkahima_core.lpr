@@ -509,6 +509,87 @@ begin
   end;
 end;
 
+function gh_core_fetch_cover_file(
+  url_utf8: PAnsiChar;
+  out_path, out_err: PPAnsiChar
+): Int32; cdecl;
+var
+  Url, CacheDir, HashHex, TargetPath, TmpPath, ErrMsg: UTF8String;
+  UrlBytes, EmptyBody, Existing, RespBody: TBytes;
+  StatusCode: LongWord;
+  IsLocked, WasCancelled: Boolean;
+begin
+  try
+    if out_path <> nil then out_path^ := nil;
+    if out_err <> nil then out_err^ := nil;
+    Url := Trim(CStrToUtf8(url_utf8));
+    if (Url = '') or (not GhIsHttpUrl(Url)) then
+    begin
+      SetOutStr(out_err, 'Invalid cover image URL');
+      Exit(GH_ERR_INVALID_ARG);
+    end;
+    if GAppDataDir = '' then
+      GAppDataDir := GhGetAppDataDir;
+    CacheDir := GhJoinPath(GAppDataDir, 'cover-cache');
+    if not GhCreateDirTree(CacheDir, ErrMsg) then
+    begin
+      SetOutStr(out_err, ErrMsg);
+      Exit(GH_ERR_IO);
+    end;
+
+    SetLength(UrlBytes, Length(Url));
+    Move(Url[1], UrlBytes[0], Length(Url));
+    if not GhSha256Hex(UrlBytes, HashHex, ErrMsg) then
+    begin
+      SetOutStr(out_err, ErrMsg);
+      Exit(GH_ERR_CRYPTO);
+    end;
+    TargetPath := GhJoinPath(CacheDir, HashHex + '.img');
+
+    if GhFileExists(TargetPath) then
+    begin
+      if GhReadAllBytes(TargetPath, Existing, ErrMsg) and (Length(Existing) > 64) then
+      begin
+        SetOutStr(out_path, TargetPath);
+        Exit(GH_OK);
+      end;
+    end;
+
+    EmptyBody := nil;
+    StatusCode := 0;
+    WasCancelled := False;
+    if not GhHttpRequest('GET', Url, '', '', EmptyBody, nil, nil, nil, StatusCode, RespBody, ErrMsg, WasCancelled) then
+    begin
+      SetOutStr(out_err, ErrMsg);
+      Exit(GH_ERR_NETWORK);
+    end;
+    if (StatusCode < 200) or (StatusCode >= 300) or (Length(RespBody) < 64) then
+    begin
+      SetOutStr(out_err, 'Cover download HTTP ' + UTF8String(IntToStr(StatusCode)));
+      Exit(GH_ERR_NETWORK);
+    end;
+
+    TmpPath := TargetPath + '.tmp';
+    if not GhWriteAllBytes(TmpPath, RespBody, ErrMsg, IsLocked) then
+    begin
+      SetOutStr(out_err, ErrMsg);
+      Exit(GH_ERR_IO);
+    end;
+    GhDeleteFileW(TargetPath);
+    if not GhCopyFileW(TmpPath, TargetPath, ErrMsg, IsLocked) then
+    begin
+      GhDeleteFileW(TmpPath);
+      SetOutStr(out_err, ErrMsg);
+      Exit(GH_ERR_IO);
+    end;
+    GhDeleteFileW(TmpPath);
+    SetOutStr(out_path, TargetPath);
+    Result := GH_OK;
+  except
+    on E: Exception do begin SetOutStr(out_err, UTF8String(E.Message)); Result := GH_ERR_NETWORK; end;
+  end;
+end;
+
 exports
   gh_core_abi_version,
   gh_core_version_string,
@@ -532,7 +613,8 @@ exports
   gh_core_run_game,
   gh_core_run_steam,
   gh_core_get_portable_update_info_json,
-  gh_core_install_portable_update_json;
+  gh_core_install_portable_update_json,
+  gh_core_fetch_cover_file;
 
 begin
 end.

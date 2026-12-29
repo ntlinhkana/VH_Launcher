@@ -102,6 +102,7 @@ extern "c" fn gh_gfx_draw_text(g: *GhGfx, utf8: [*]const u8, len: usize, font_ki
 extern "c" fn gh_gfx_measure_text(g: *GhGfx, utf8: [*]const u8, len: usize, font_kind: FontKind, font_size: f32, max_w: f32, max_h: f32, single_line: i32) TextMetrics;
 
 extern "c" fn gh_gfx_decode_bitmap(g: *GhGfx, bytes: [*]const u8, len: usize) ?*GhBitmap;
+extern "c" fn gh_gfx_decode_bitmap_file_with_palette(g: *GhGfx, path_utf8: [*:0]const u8, out_palette_6: *[6]u32) ?*GhBitmap;
 extern "c" fn gh_gfx_begin_offscreen(g: *GhGfx, width: u32, height: u32) ?*GhBitmap;
 extern "c" fn gh_gfx_end_offscreen(g: *GhGfx) i32;
 extern "c" fn gh_gfx_destroy_bitmap(bmp: *GhBitmap) void;
@@ -343,6 +344,10 @@ pub const Gfx = struct {
     pub fn decodeBitmap(self: *Gfx, bytes: []const u8) ?*GhBitmap {
         if (bytes.len == 0) return null;
         return gh_gfx_decode_bitmap(self.handle, bytes.ptr, bytes.len);
+    }
+
+    pub fn decodeBitmapFileWithPalette(self: *Gfx, path_utf8: [*:0]const u8, out_palette: *[6]u32) ?*GhBitmap {
+        return gh_gfx_decode_bitmap_file_with_palette(self.handle, path_utf8, out_palette);
     }
 
     pub fn beginOffscreen(self: *Gfx, width: u32, height: u32) ?*GhBitmap {

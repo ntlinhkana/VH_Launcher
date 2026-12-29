@@ -3,62 +3,113 @@ const d2d = @import("gfx/d2d.zig");
 const cover_art = @import("gfx/cover_art.zig");
 const spring = @import("spring.zig");
 const lua_host = @import("lua_host.zig");
+const core_ffi = @import("core_ffi.zig");
+
+pub const APP_VERSION: [*:0]const u8 = "0.1.6";
+pub const MAX_GAMES: usize = 32;
+pub const MAX_VERSIONS: usize = 24;
+pub const MAX_HISTORY: usize = 128;
 
 pub const Screen = enum { home, detail, settings };
 pub const PivotTab = enum { overview, versions, history };
 pub const ReleaseState = enum { release, beta, coming_soon };
-pub const DetailScenario = enum { idle, installing, installed, rollback_error };
 pub const HistoryStatus = enum { success, restored, failed };
 
 pub const Palette = struct {
-    accent: u32,
-    accent_hover: u32,
-    accent_light: u32,
-    ambient_a: u32,
-    ambient_b: u32,
-    ambient_c: u32,
+    accent: u32 = 0xFF1A6EE8,
+    accent_hover: u32 = 0xFF2B7FFF,
+    accent_light: u32 = 0xFF70CCFF,
+    ambient_a: u32 = 0xFF1D6CE0,
+    ambient_b: u32 = 0xFF7A2E68,
+    ambient_c: u32 = 0xFF0A1426,
 };
 
-pub const GameVersion = struct {
-    version: []const u8,
-    published_at: []const u8,
-    changelog: []const u8,
+pub fn FixedStr(comptime cap: usize) type {
+    return struct {
+        buf: [cap]u8 = @splat(0),
+        len: usize = 0,
+
+        pub fn set(self: *@This(), s: []const u8) void {
+            const n = @min(s.len, cap - 1);
+            if (n > 0) @memcpy(self.buf[0..n], s[0..n]);
+            self.buf[n] = 0;
+            self.len = n;
+        }
+
+        pub fn clear(self: *@This()) void {
+            self.buf[0] = 0;
+            self.len = 0;
+        }
+
+        pub fn slice(self: *const @This()) []const u8 {
+            return self.buf[0..self.len];
+        }
+
+        pub fn cstr(self: *const @This()) [*:0]const u8 {
+            return @ptrCast(&self.buf);
+        }
+    };
+}
+
+pub const LiveVersion = struct {
+    version: FixedStr(64) = .{},
+    published_at: FixedStr(64) = .{},
+    changelog: FixedStr(512) = .{},
 };
 
-pub const HistoryItem = struct {
-    game_index: usize,
-    installed_version: []const u8,
-    installed_at: []const u8,
-    backup_dir: []const u8,
-    status: HistoryStatus,
-    message: []const u8,
+pub const LiveHistoryItem = struct {
+    id: i64 = 0,
+    game_id: FixedStr(96) = .{},
+    installed_version: FixedStr(64) = .{},
+    installed_at: FixedStr(64) = .{},
+    backup_dir: FixedStr(384) = .{},
+    status: HistoryStatus = .success,
+    message: FixedStr(384) = .{},
 };
 
-pub const GameEntry = struct {
-    id: []const u8,
-    slug: []const u8,
-    chapter: []const u8,
-    title: []const u8,
-    short_title: []const u8,
-    jp_subtitle: []const u8,
-    description: []const u8,
-    note: []const u8,
-    vietnamese_version: []const u8,
-    credits: []const u8,
-    release_state: ReleaseState,
-    engine_profile: []const u8,
-    steam_id: ?[]const u8,
-    installed_default: bool,
-    default_exe_path: []const u8,
-    default_backup_dir: []const u8,
-    palette: Palette,
-    motif: cover_art.CoverMotif,
-    versions: []const GameVersion,
+pub const LiveGame = struct {
+    id: FixedStr(96) = .{},
+    slug: FixedStr(96) = .{},
+    chapter: FixedStr(16) = .{},
+    title: FixedStr(192) = .{},
+    description: FixedStr(640) = .{},
+    note: FixedStr(384) = .{},
+    vietnamese_version: FixedStr(64) = .{},
+    credits: FixedStr(256) = .{},
+    image_url: FixedStr(512) = .{},
+    release_state: ReleaseState = .release,
+    engine_profile: FixedStr(64) = .{},
+    steam_id: FixedStr(32) = .{},
+    patch_manifest_url: FixedStr(512) = .{},
+    updated_at: FixedStr(64) = .{},
+    latest_version: FixedStr(64) = .{},
+    latest_changelog: FixedStr(512) = .{},
+    latest_published_at: FixedStr(64) = .{},
+
+    // Local DB state (from SQLite game_dirs & patch_history)
+    saved_exe_path: FixedStr(512) = .{},
+    installed_version: FixedStr(64) = .{},
+    backup_dir: FixedStr(384) = .{},
+    is_installed: bool = false,
+
+    // Versions loaded on demand
+    versions: [MAX_VERSIONS]LiveVersion = @splat(.{}),
+    version_count: usize = 0,
+    versions_loaded: bool = false,
+    versions_loading: bool = false,
+
+    // Visuals & GPU caches
+    palette: Palette = .{},
+    motif: cover_art.CoverMotif = .dreaminher,
+    cover_bitmap: ?*d2d.GhBitmap = null,
+    ambient_bitmap: ?*d2d.GhBitmap = null,
+    has_real_cover: bool = false,
 };
 
 pub const HitKind = enum {
     none,
     title_settings,
+    title_refresh,
     caption_min,
     caption_max,
     caption_close,
@@ -67,6 +118,7 @@ pub const HitKind = enum {
     card,
     home_primary_cta,
     home_detail_btn,
+    home_retry_catalog,
     detail_back,
     detail_primary_cta,
     detail_steam_btn,
@@ -78,6 +130,7 @@ pub const HitKind = enum {
     pivot_history,
     settings_back,
     settings_check_update,
+    settings_install_update,
     settings_open_releases,
     settings_toggle_backdrop,
     settings_reload_theme,
@@ -90,188 +143,17 @@ pub const HitTarget = struct {
     hand_cursor: bool = true,
 };
 
-pub const sample_games = [_]GameEntry{
-    .{
-        .id = "dreaminher",
-        .slug = "dreaminher",
-        .chapter = "01",
-        .title = "Dreamin' Her -Boku wa, Kanojo no Yume o Miru.",
-        .short_title = "Dreamin' Her",
-        .jp_subtitle = "僕は、彼女の夢を見る。",
-        .description = "Tuyệt vọng vì bị thanh mai trúc mã rời bỏ, chàng trai chìm vào giấc mơ hư ảo bên cạnh phiên bản hoàn hảo không bao giờ phản bội của em.",
-        .note = "Tương thích bản Steam & bản gốc. Tự động sao lưu tệp gốc sang thư mục AppData.",
-        .vietnamese_version = "1.0.2",
-        .credits = "Kanarina (Dịch thuật) · Hian (Kỹ thuật) · HighDel4y (UI)",
-        .release_state = .release,
-        .engine_profile = "Ren'Py",
-        .steam_id = "1853460",
-        .installed_default = true,
-        .default_exe_path = "D:\\Visual Novels\\夢を見る\\DreaminHer\\DreaminHer.exe",
-        .default_backup_dir = "%APPDATA%\\com.gekkahima.launcher\\backups\\dreaminher\\20260320_221004",
-        .palette = .{
-            .accent = 0xFF1A6EE8,
-            .accent_hover = 0xFF2B7FFF,
-            .accent_light = 0xFF70CCFF,
-            .ambient_a = 0xFF1D6CE0,
-            .ambient_b = 0xFF7A2E68,
-            .ambient_c = 0xFF0A1426,
-        },
-        .motif = .dreaminher,
-        .versions = &[_]GameVersion{
-            .{
-                .version = "1.0.2",
-                .published_at = "18/03/2026 · 21:15",
-                .changelog = "Sửa hiển thị dấu tiếng Việt trên màn hình HiDPI 150%, hiệu đính toàn bộ chương 4 và tối ưu gói tài nguyên giao diện.",
-            },
-            .{
-                .version = "1.0.1",
-                .published_at = "12/03/2026 · 16:40",
-                .changelog = "Sửa lỗi xuống dòng ở phần hồi tưởng cuối chương 2 và cân chỉnh lại khoảng cách hộp thoại.",
-            },
-            .{
-                .version = "1.0.0",
-                .published_at = "08/03/2026 · 19:00",
-                .changelog = "Phát hành chính thức bản Việt hóa hoàn chỉnh 100% các tuyến truyện và ngoại truyện.",
-            },
-        },
-    },
-    .{
-        .id = "cyanotype-daydream",
-        .slug = "cyanotype-daydream",
-        .chapter = "02",
-        .title = "白昼夢の青写真 — Cyanotype Daydream",
-        .short_title = "Cyanotype Daydream",
-        .jp_subtitle = "The Girl Who Dreamed the World",
-        .description = "Tỉnh dậy không còn ký ức, Kaito bước qua ba giấc mơ đan xen giữa nắng hè, nhà hát cổ điển và phòng thí nghiệm ánh sáng để tìm lại Yonagi.",
-        .note = "Hỗ trợ đầy đủ đường dẫn Unicode tiếng Việt & tiếng Nhật, xác minh SHA-256 trước khi ghi.",
-        .vietnamese_version = "1.1.0",
-        .credits = "GekkaHima Team · QC & Font Engineering",
-        .release_state = .release,
-        .engine_profile = "Native",
-        .steam_id = "1607200",
-        .installed_default = false,
-        .default_exe_path = "D:\\Visual Novels\\白昼夢の青写真\\CyanotypeDaydream.exe",
-        .default_backup_dir = "D:\\Visual Novels\\白昼夢の青写真\\bak\\cyanotype-daydream",
-        .palette = .{
-            .accent = 0xFF0C7E88,
-            .accent_hover = 0xFF1099A5,
-            .accent_light = 0xFF5EEAD4,
-            .ambient_a = 0xFF0B8C9C,
-            .ambient_b = 0xFFD99A3A,
-            .ambient_c = 0xFF071B24,
-        },
-        .motif = .cyanotype,
-        .versions = &[_]GameVersion{
-            .{
-                .version = "1.1.0",
-                .published_at = "22/03/2026 · 14:30",
-                .changelog = "Bổ sung bản dịch ngoại truyện Case 0, căn chỉnh lại kerning font Việt hóa và cập nhật CG phụ đề.",
-            },
-            .{
-                .version = "1.0.0",
-                .published_at = "02/02/2026 · 20:00",
-                .changelog = "Bản phát hành hoàn chỉnh cho cả ba chương Case 1, Case 2 và Case 3.",
-            },
-        },
-    },
-    .{
-        .id = "katanegai",
-        .slug = "katanegai",
-        .chapter = "03",
-        .title = "Katanegai — 片恋の記憶",
-        .short_title = "Katanegai",
-        .jp_subtitle = "Hoàng hôn sơn trà & lời hẹn ước",
-        .description = "Giữa buổi chiều hoàng hôn đỏ thẫm trên con dốc đền cổ, những mảnh ký ức bị lãng quên dần hé lộ lời hứa dang dở từ mùa thu năm ấy.",
-        .note = "Bản Beta đang mở thử nghiệm cộng đồng. Nên giữ bản sao lưu gốc trước khi cập nhật.",
-        .vietnamese_version = "0.4.0-beta",
-        .credits = "Kanarina · Hian · HighDel4y",
-        .release_state = .beta,
-        .engine_profile = "Native",
-        .steam_id = null,
-        .installed_default = false,
-        .default_exe_path = "D:\\Visual Novels\\Katanegai - 片恋の記憶\\Katanegai.exe",
-        .default_backup_dir = "D:\\Visual Novels\\Katanegai - 片恋の記憶\\bak\\katanegai",
-        .palette = .{
-            .accent = 0xFFB5325D,
-            .accent_hover = 0xFFCF3E6E,
-            .accent_light = 0xFFFF8FB3,
-            .ambient_a = 0xFFC92F64,
-            .ambient_b = 0xFFE67E35,
-            .ambient_c = 0xFF1F0D19,
-        },
-        .motif = .katanegai,
-        .versions = &[_]GameVersion{
-            .{
-                .version = "0.4.0-beta",
-                .published_at = "07/03/2026 · 10:00",
-                .changelog = "Hoàn thiện dịch thuật phần mở đầu và chương 1, kiểm thử font trên Windows 10 & 11.",
-            },
-        },
-    },
-    .{
-        .id = "holy-undead",
-        .slug = "holy-undead",
-        .chapter = "04",
-        .title = "Holy Undead ~Seijo ni Tensei Shite Otomodachi o Fuyashimasu~",
-        .short_title = "Holy Undead",
-        .jp_subtitle = "聖女に転生してお友達を増やします",
-        .description = "Tử linh pháp sư cô độc bất ngờ chuyển sinh thành thánh nữ tại vương đô lộng lẫy — mở ra hành trình dở khóc dở cười để kết bạn giữa ánh hào quang.",
-        .note = "Dự án đang biên dịch & QA — bản vá công khai sẽ mở khóa ngay khi hoàn thiện.",
-        .vietnamese_version = "0.0.0",
-        .credits = "Project Lead: GekkaHima Team",
-        .release_state = .coming_soon,
-        .engine_profile = "Ren'Py",
-        .steam_id = null,
-        .installed_default = false,
-        .default_exe_path = "",
-        .default_backup_dir = "",
-        .palette = .{
-            .accent = 0xFFA96B10,
-            .accent_hover = 0xFFC47E16,
-            .accent_light = 0xFFF6C85F,
-            .ambient_a = 0xFFC9881D,
-            .ambient_b = 0xFF2F7A68,
-            .ambient_c = 0xFF1B150B,
-        },
-        .motif = .holyundead,
-        .versions = &[_]GameVersion{},
-    },
-};
+pub fn parseReleaseState(raw: []const u8) ReleaseState {
+    if (std.ascii.eqlIgnoreCase(raw, "Beta")) return .beta;
+    if (std.ascii.eqlIgnoreCase(raw, "Coming Soon") or std.ascii.eqlIgnoreCase(raw, "ComingSoon")) return .coming_soon;
+    return .release;
+}
 
-pub const sample_history = [_]HistoryItem{
-    .{
-        .game_index = 0,
-        .installed_version = "1.0.2",
-        .installed_at = "20/03/2026 · 22:10",
-        .backup_dir = "%APPDATA%\\com.gekkahima.launcher\\backups\\dreaminher\\20260320_221004",
-        .status = .success,
-        .message = "Cài đặt thành công 14 tệp bản dịch (giữ nguyên bản sao lưu gốc).",
-    },
-    .{
-        .game_index = 0,
-        .installed_version = "1.0.1",
-        .installed_at = "13/03/2026 · 11:04",
-        .backup_dir = "%APPDATA%\\com.gekkahima.launcher\\backups\\dreaminher\\20260309_194511",
-        .status = .success,
-        .message = "Cập nhật nhanh 3 tệp kịch bản chương 2.",
-    },
-    .{
-        .game_index = 0,
-        .installed_version = "1.0.0",
-        .installed_at = "09/03/2026 · 19:45",
-        .backup_dir = "%APPDATA%\\com.gekkahima.launcher\\backups\\dreaminher\\20260309_194511",
-        .status = .restored,
-        .message = "Đã gỡ bản Việt hóa và khôi phục 14 tệp gốc từ bản sao lưu.",
-    },
-    .{
-        .game_index = 1,
-        .installed_version = "1.1.0",
-        .installed_at = "23/03/2026 · 09:20",
-        .backup_dir = "D:\\Visual Novels\\白昼夢の青写真\\bak\\cyanotype-daydream\\20260323_092012",
-        .status = .success,
-        .message = "Cài đặt thành công 22 tệp bản dịch và phụ đề CG.",
-    },
-};
+pub fn parseHistoryStatus(raw: []const u8) HistoryStatus {
+    if (std.ascii.eqlIgnoreCase(raw, "restored")) return .restored;
+    if (std.ascii.eqlIgnoreCase(raw, "failed")) return .failed;
+    return .success;
+}
 
 pub fn releaseLabel(s: ReleaseState) []const u8 {
     return switch (s) {
@@ -289,10 +171,45 @@ pub fn historyStatusLabel(s: HistoryStatus) []const u8 {
     };
 }
 
+pub fn stageLabel(stage: i32, is_uninstall: bool) []const u8 {
+    return switch (stage) {
+        core_ffi.GH_STAGE_PREPARE => if (is_uninstall) "Đang chuẩn bị khôi phục..." else "Đang tải thông tin gói bản dịch...",
+        core_ffi.GH_STAGE_DOWNLOAD => "Đang tải xuống gói bản Việt hóa...",
+        core_ffi.GH_STAGE_VERIFY => "Đang xác minh toàn vẹn SHA-256...",
+        core_ffi.GH_STAGE_EXTRACT => "Đang giải nén tệp bản dịch...",
+        core_ffi.GH_STAGE_BACKUP => "Đang sao lưu tệp gốc của game...",
+        core_ffi.GH_STAGE_APPLY => "Đang áp dụng bản Việt hóa...",
+        core_ffi.GH_STAGE_ROLLBACK => "Đang hoàn tác 100% tệp gốc...",
+        core_ffi.GH_STAGE_RESTORE => "Đang khôi phục tệp gốc từ bản sao lưu...",
+        core_ffi.GH_STAGE_COMPLETE => "Hoàn tất!",
+        else => if (is_uninstall) "Đang gỡ bản Việt hóa..." else "Đang cài đặt bản Việt hóa...",
+    };
+}
+
+pub fn defaultPaletteForIndex(idx: usize) Palette {
+    const presets = [_]Palette{
+        .{ .accent = 0xFF1A6EE8, .accent_hover = 0xFF2B7FFF, .accent_light = 0xFF70CCFF, .ambient_a = 0xFF1D6CE0, .ambient_b = 0xFF7A2E68, .ambient_c = 0xFF0A1426 },
+        .{ .accent = 0xFFB5325D, .accent_hover = 0xFFCF3E6E, .accent_light = 0xFFFF8FB3, .ambient_a = 0xFFC92F64, .ambient_b = 0xFFE67E35, .ambient_c = 0xFF1F0D19 },
+        .{ .accent = 0xFF0C7E88, .accent_hover = 0xFF1099A5, .accent_light = 0xFF5EEAD4, .ambient_a = 0xFF0B8C9C, .ambient_b = 0xFFD99A3A, .ambient_c = 0xFF071B24 },
+        .{ .accent = 0xFFA96B10, .accent_hover = 0xFFC47E16, .accent_light = 0xFFF6C85F, .ambient_a = 0xFFC9881D, .ambient_b = 0xFF2F7A68, .ambient_c = 0xFF1B150B },
+    };
+    return presets[idx % presets.len];
+}
+
+pub fn fallbackMotifForSlug(slug: []const u8, idx: usize) cover_art.CoverMotif {
+    if (std.mem.indexOf(u8, slug, "dream") != null) return .dreaminher;
+    if (std.mem.indexOf(u8, slug, "kata") != null) return .katanegai;
+    if (std.mem.indexOf(u8, slug, "cyano") != null) return .cyanotype;
+    if (std.mem.indexOf(u8, slug, "holy") != null) return .holyundead;
+    const all = [_]cover_art.CoverMotif{ .dreaminher, .katanegai, .cyanotype, .holyundead };
+    return all[idx % all.len];
+}
+
 pub const AppState = struct {
     tokens: lua_host.ThemeTokens = .{},
-    core_version_buf: [64]u8 = undefined,
-    core_version_len: usize = 0,
+    core_version: FixedStr(64) = .{},
+    is_portable: bool = true,
+    storage_uses_sqlite: bool = true,
 
     // Window / OS state
     dip_w: f32 = 1280.0,
@@ -303,15 +220,41 @@ pub const AppState = struct {
     mica_requested: bool = true,
     mica_active: bool = false,
 
+    // Live Catalog & SQLite History
+    games: [MAX_GAMES]LiveGame = @splat(.{}),
+    game_count: usize = 0,
+    catalog_loading: bool = true,
+    catalog_error: FixedStr(256) = .{},
+
+    history: [MAX_HISTORY]LiveHistoryItem = @splat(.{}),
+    history_count: usize = 0,
+
     // Navigation
     screen: Screen = .home,
     prev_screen: Screen = .home,
     pivot_tab: PivotTab = .overview,
-    scenarios: [sample_games.len]DetailScenario = .{ .installed, .idle, .idle, .idle },
-    exe_overrides: [sample_games.len][512]u8 = undefined,
-    exe_override_lens: [sample_games.len]usize = .{ 0, 0, 0, 0 },
-    cover_bitmaps: [sample_games.len]?*d2d.GhBitmap = .{ null, null, null, null },
-    ambient_bitmaps: [sample_games.len]?*d2d.GhBitmap = .{ null, null, null, null },
+
+    // Live Patching / Uninstall Operation State
+    op_active: bool = false,
+    op_is_uninstall: bool = false,
+    op_game_id: FixedStr(96) = .{},
+    op_stage: i32 = 0,
+    op_percent: i32 = 0,
+    op_bytes_done: i64 = 0,
+    op_bytes_total: i64 = 0,
+    op_files_done: i32 = 0,
+    op_files_total: i32 = 0,
+    op_current_file: FixedStr(256) = .{},
+    op_error_game_id: FixedStr(96) = .{},
+    op_error_msg: FixedStr(384) = .{},
+    shimmer_phase: f32 = 0.0,
+
+    // Live Portable Updater State
+    update_checking: bool = false,
+    update_installing: bool = false,
+    update_available: bool = false,
+    update_latest_ver: FixedStr(64) = .{},
+    update_status_msg: FixedStr(256) = .{},
 
     // Continuous physics springs (zero idle CPU when settled)
     track_spring: spring.Spring = spring.Spring.init(0.0),
@@ -326,10 +269,6 @@ pub const AppState = struct {
     tilt_y_spring: spring.Spring = spring.Spring.init(0.0),
     detail_scroll: spring.Spring = spring.Spring.init(0.0),
     detail_max_scroll: f32 = 0.0,
-
-    // Simulated live progress shimmer (M4 UI preview; wired to live FPC core in M6)
-    install_progress: f32 = 0.0,
-    shimmer_phase: f32 = 0.0,
 
     // Pointer / Drag state
     mouse_x: f32 = -1000.0,
@@ -350,119 +289,185 @@ pub const AppState = struct {
     toast_ttl: f32 = 0.0,
 
     // Live hit targets populated during each render pass
-    hits: [48]HitTarget = undefined,
+    hits: [64]HitTarget = undefined,
     hit_count: usize = 0,
 
     pub fn init(tokens: lua_host.ThemeTokens, core_ver: []const u8) AppState {
         var s = AppState{
             .tokens = tokens,
         };
-        const n = @min(core_ver.len, s.core_version_buf.len);
-        @memcpy(s.core_version_buf[0..n], core_ver[0..n]);
-        s.core_version_len = n;
-        for (0..sample_games.len) |i| {
-            s.scenarios[i] = if (sample_games[i].installed_default) .installed else .idle;
-        }
+        s.core_version.set(core_ver);
         return s;
     }
 
     pub fn coreVersion(self: *const AppState) []const u8 {
-        return self.core_version_buf[0..self.core_version_len];
+        return self.core_version.slice();
     }
 
-    /// Pre-bakes procedural 16:9 cover artworks (1280x720) and soft ambient glows (320x200)
-    /// ONCE into GPU VRAM textures so per-frame rendering runs in <0.5ms at 120-240 FPS.
-    pub fn bakeGpuCaches(self: *AppState, g: *d2d.Gfx) void {
-        for (0..sample_games.len) |idx| {
-            const game = &sample_games[idx];
-            if (self.cover_bitmaps[idx] == null) {
-                if (g.beginOffscreen(1280, 720)) |bmp| {
-                    cover_art.drawCoverArt(g, game.motif, null, .{ .x = 0, .y = 0, .w = 1280.0, .h = 720.0 }, 1.0);
-                    if (g.endOffscreen()) {
-                        self.cover_bitmaps[idx] = bmp;
-                    } else {
-                        d2d.Gfx.destroyBitmap(bmp);
-                    }
-                }
-            }
-            if (self.ambient_bitmaps[idx] == null) {
-                if (g.beginOffscreen(320, 200)) |abmp| {
-                    const p = game.palette;
-                    const r = d2d.Rect{ .x = 0, .y = 0, .w = 320.0, .h = 200.0 };
-                    const stops_a = [_]d2d.GradientStop{
-                        .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_a, 0.36) },
-                        .{ .pos = 0.55, .argb = spring.withAlpha(p.ambient_a, 0.12) },
-                        .{ .pos = 1.0, .argb = 0x00000000 },
-                    };
-                    g.fillRadialGrad(r, 0, 320.0 * 0.54, 200.0 * 0.24, 320.0 * 0.62, 200.0 * 0.62, &stops_a);
-
-                    const stops_b = [_]d2d.GradientStop{
-                        .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_b, 0.26) },
-                        .{ .pos = 0.60, .argb = spring.withAlpha(p.ambient_b, 0.08) },
-                        .{ .pos = 1.0, .argb = 0x00000000 },
-                    };
-                    g.fillRadialGrad(r, 0, 320.0 * 0.20, 200.0 * 0.84, 320.0 * 0.52, 200.0 * 0.54, &stops_b);
-
-                    const stops_c = [_]d2d.GradientStop{
-                        .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_c, 0.52) },
-                        .{ .pos = 0.68, .argb = 0x00000000 },
-                    };
-                    g.fillLinearGrad(r, 0, 0, 0, 320.0 * 0.7, 200.0 * 0.8, &stops_c);
-
-                    if (g.endOffscreen()) {
-                        self.ambient_bitmaps[idx] = abmp;
-                    } else {
-                        d2d.Gfx.destroyBitmap(abmp);
-                    }
-                }
-            }
+    pub fn cardSignedDistance(self: *const AppState, idx: usize) f32 {
+        if (self.game_count == 0) return 0.0;
+        if (self.game_count <= 2) {
+            return @as(f32, @floatFromInt(idx)) - self.track_spring.value;
         }
-    }
-
-    pub fn releaseGpuCaches(self: *AppState) void {
-        for (0..sample_games.len) |idx| {
-            if (self.cover_bitmaps[idx]) |bmp| {
-                d2d.Gfx.destroyBitmap(bmp);
-                self.cover_bitmaps[idx] = null;
-            }
-            if (self.ambient_bitmaps[idx]) |abmp| {
-                d2d.Gfx.destroyBitmap(abmp);
-                self.ambient_bitmaps[idx] = null;
-            }
-        }
+        return spring.wrapSignedDistance(idx, self.track_spring.value, self.game_count);
     }
 
     pub fn nearestIndex(self: *const AppState) usize {
+        if (self.game_count == 0) return 0;
+        if (self.game_count == 1) return 0;
         const rounded: i32 = @intFromFloat(@round(self.track_spring.value));
-        return spring.modIndex(rounded, sample_games.len);
-    }
-
-    pub fn activeGame(self: *const AppState) *const GameEntry {
-        return &sample_games[self.nearestIndex()];
-    }
-
-    pub fn activeScenario(self: *const AppState) DetailScenario {
-        return self.scenarios[self.nearestIndex()];
-    }
-
-    pub fn activeExePath(self: *const AppState, idx: usize) []const u8 {
-        if (self.exe_override_lens[idx] > 0) {
-            return self.exe_overrides[idx][0..self.exe_override_lens[idx]];
+        if (self.game_count == 2) {
+            return if (rounded <= 0) 0 else 1;
         }
-        return sample_games[idx].default_exe_path;
+        return spring.modIndex(rounded, self.game_count);
     }
 
-    pub fn setExeOverride(self: *AppState, idx: usize, path: []const u8) void {
-        const n = @min(path.len, self.exe_overrides[idx].len);
-        @memcpy(self.exe_overrides[idx][0..n], path[0..n]);
-        self.exe_override_lens[idx] = n;
+    pub fn activeGame(self: *const AppState) ?*const LiveGame {
+        if (self.game_count == 0) return null;
+        return &self.games[self.nearestIndex()];
+    }
+
+    pub fn activeGameMut(self: *AppState) ?*LiveGame {
+        if (self.game_count == 0) return null;
+        return &self.games[self.nearestIndex()];
+    }
+
+    pub fn findGameIndexById(self: *const AppState, id: []const u8) ?usize {
+        for (0..self.game_count) |i| {
+            if (std.mem.eql(u8, self.games[i].id.slice(), id)) return i;
+        }
+        return null;
+    }
+
+    pub fn isOpRunningForGame(self: *const AppState, game_id: []const u8) bool {
+        return self.op_active and std.mem.eql(u8, self.op_game_id.slice(), game_id);
+    }
+
+    pub fn hasErrorForGame(self: *const AppState, game_id: []const u8) bool {
+        return self.op_error_msg.len > 0 and std.mem.eql(u8, self.op_error_game_id.slice(), game_id);
+    }
+
+    /// Recomputes `is_installed`, `installed_version`, and `backup_dir` for every game
+    /// directly from SQLite `patch_history` (most recent row per game).
+    pub fn recomputeInstallStatesFromHistory(self: *AppState) void {
+        for (0..self.game_count) |gi| {
+            self.games[gi].is_installed = false;
+            self.games[gi].installed_version.clear();
+            self.games[gi].backup_dir.clear();
+
+            const gid = self.games[gi].id.slice();
+            for (0..self.history_count) |hi| {
+                const h = &self.history[hi];
+                if (!std.mem.eql(u8, h.game_id.slice(), gid)) continue;
+                // History is ordered DESC (newest first): first success/restored determines current state
+                if (h.status == .success) {
+                    self.games[gi].is_installed = true;
+                    self.games[gi].installed_version.set(h.installed_version.slice());
+                    self.games[gi].backup_dir.set(h.backup_dir.slice());
+                    break;
+                } else if (h.status == .restored) {
+                    self.games[gi].is_installed = false;
+                    self.games[gi].backup_dir.set(h.backup_dir.slice());
+                    break;
+                }
+            }
+        }
+    }
+
+    pub fn bakeAmbientForGame(self: *AppState, g: *d2d.Gfx, idx: usize) void {
+        if (idx >= self.game_count) return;
+        if (self.games[idx].ambient_bitmap) |old| {
+            d2d.Gfx.destroyBitmap(old);
+            self.games[idx].ambient_bitmap = null;
+        }
+        if (g.beginOffscreen(320, 200)) |abmp| {
+            const p = self.games[idx].palette;
+            const r = d2d.Rect{ .x = 0, .y = 0, .w = 320.0, .h = 200.0 };
+            const stops_a = [_]d2d.GradientStop{
+                .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_a, 0.36) },
+                .{ .pos = 0.55, .argb = spring.withAlpha(p.ambient_a, 0.12) },
+                .{ .pos = 1.0, .argb = 0x00000000 },
+            };
+            g.fillRadialGrad(r, 0, 320.0 * 0.54, 200.0 * 0.24, 320.0 * 0.62, 200.0 * 0.62, &stops_a);
+
+            const stops_b = [_]d2d.GradientStop{
+                .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_b, 0.26) },
+                .{ .pos = 0.60, .argb = spring.withAlpha(p.ambient_b, 0.08) },
+                .{ .pos = 1.0, .argb = 0x00000000 },
+            };
+            g.fillRadialGrad(r, 0, 320.0 * 0.20, 200.0 * 0.84, 320.0 * 0.52, 200.0 * 0.54, &stops_b);
+
+            const stops_c = [_]d2d.GradientStop{
+                .{ .pos = 0.0, .argb = spring.withAlpha(p.ambient_c, 0.52) },
+                .{ .pos = 0.68, .argb = 0x00000000 },
+            };
+            g.fillLinearGrad(r, 0, 0, 0, 320.0 * 0.7, 200.0 * 0.8, &stops_c);
+
+            if (g.endOffscreen()) {
+                self.games[idx].ambient_bitmap = abmp;
+            } else {
+                d2d.Gfx.destroyBitmap(abmp);
+            }
+        }
+    }
+
+    pub fn bakeFallbackCoverForGame(self: *AppState, g: *d2d.Gfx, idx: usize) void {
+        if (idx >= self.game_count) return;
+        if (self.games[idx].cover_bitmap == null) {
+            if (g.beginOffscreen(1280, 720)) |bmp| {
+                cover_art.drawCoverArt(g, self.games[idx].motif, null, .{ .x = 0, .y = 0, .w = 1280.0, .h = 720.0 }, 1.0);
+                if (g.endOffscreen()) {
+                    self.games[idx].cover_bitmap = bmp;
+                } else {
+                    d2d.Gfx.destroyBitmap(bmp);
+                }
+            }
+        }
+        if (self.games[idx].ambient_bitmap == null) {
+            self.bakeAmbientForGame(g, idx);
+        }
+    }
+
+    pub fn applyRealCoverFile(self: *AppState, g: *d2d.Gfx, idx: usize, path_cstr: [*:0]const u8) bool {
+        if (idx >= self.game_count) return false;
+        var pal_arr: [6]u32 = .{ 0, 0, 0, 0, 0, 0 };
+        const bmp = g.decodeBitmapFileWithPalette(path_cstr, &pal_arr) orelse return false;
+        if (self.games[idx].cover_bitmap) |old| {
+            d2d.Gfx.destroyBitmap(old);
+        }
+        self.games[idx].cover_bitmap = bmp;
+        self.games[idx].has_real_cover = true;
+        self.games[idx].palette = .{
+            .accent = pal_arr[0],
+            .accent_hover = pal_arr[1],
+            .accent_light = pal_arr[2],
+            .ambient_a = pal_arr[3],
+            .ambient_b = pal_arr[4],
+            .ambient_c = pal_arr[5],
+        };
+        self.bakeAmbientForGame(g, idx);
+        return true;
+    }
+
+    pub fn releaseGpuCaches(self: *AppState) void {
+        for (0..MAX_GAMES) |idx| {
+            if (self.games[idx].cover_bitmap) |bmp| {
+                d2d.Gfx.destroyBitmap(bmp);
+                self.games[idx].cover_bitmap = null;
+            }
+            if (self.games[idx].ambient_bitmap) |abmp| {
+                d2d.Gfx.destroyBitmap(abmp);
+                self.games[idx].ambient_bitmap = null;
+            }
+            self.games[idx].has_real_cover = false;
+        }
     }
 
     pub fn showToast(self: *AppState, msg: []const u8) void {
         const n = @min(msg.len, self.toast_buf.len);
         @memcpy(self.toast_buf[0..n], msg[0..n]);
         self.toast_len = n;
-        self.toast_ttl = 3.2;
+        self.toast_ttl = 3.5;
     }
 
     pub fn toastText(self: *const AppState) []const u8 {
@@ -471,16 +476,29 @@ pub const AppState = struct {
     }
 
     pub fn stepCarousel(self: *AppState, delta: i32) void {
+        if (self.game_count <= 1) return;
         const cur_target: i32 = @intFromFloat(@round(self.track_spring.target));
+        if (self.game_count == 2) {
+            // Smooth bounded toggle between 0 and 1 (zero wrap teleport!)
+            const next = if (cur_target == 0) @as(i32, 1) else @as(i32, 0);
+            self.track_spring.target = @floatFromInt(next);
+            return;
+        }
         self.track_spring.target = @floatFromInt(cur_target + delta);
     }
 
     pub fn focusGameIndex(self: *AppState, idx: usize) void {
-        const d = spring.wrapSignedDistance(idx, self.track_spring.value, sample_games.len);
+        if (self.game_count == 0 or idx >= self.game_count) return;
+        if (self.game_count <= 2) {
+            self.track_spring.target = @floatFromInt(idx);
+            return;
+        }
+        const d = spring.wrapSignedDistance(idx, self.track_spring.value, self.game_count);
         self.track_spring.target = @round(self.track_spring.value + d);
     }
 
     pub fn openDetail(self: *AppState, idx: usize) void {
+        if (self.game_count == 0) return;
         self.focusGameIndex(idx);
         self.screen = .detail;
         self.detail_spring.target = 1.0;
@@ -527,7 +545,6 @@ pub const AppState = struct {
         self.hit_count += 1;
     }
 
-    /// Topmost hit test (last painted wins)
     pub fn hitTest(self: *const AppState, px: f32, py: f32) HitTarget {
         var i = self.hit_count;
         while (i > 0) {
@@ -538,15 +555,29 @@ pub const AppState = struct {
         return .{};
     }
 
-    /// Computes continuously blended adaptive accent palette across nearest neighbors
     pub fn blendedPalette(self: *const AppState) Palette {
-        const n = sample_games.len;
+        if (self.game_count == 0) return .{};
+        if (self.game_count == 1) return self.games[0].palette;
+        if (self.game_count == 2) {
+            const frac = spring.clamp01(self.track_spring.value);
+            const p0 = self.games[0].palette;
+            const p1 = self.games[1].palette;
+            return .{
+                .accent = spring.lerpArgb(p0.accent, p1.accent, frac),
+                .accent_hover = spring.lerpArgb(p0.accent_hover, p1.accent_hover, frac),
+                .accent_light = spring.lerpArgb(p0.accent_light, p1.accent_light, frac),
+                .ambient_a = spring.lerpArgb(p0.ambient_a, p1.ambient_a, frac),
+                .ambient_b = spring.lerpArgb(p0.ambient_b, p1.ambient_b, frac),
+                .ambient_c = spring.lerpArgb(p0.ambient_c, p1.ambient_c, frac),
+            };
+        }
+        const n = self.game_count;
         const base = @floor(self.track_spring.value);
         const frac = self.track_spring.value - base;
         const idx0 = spring.modIndex(@intFromFloat(base), n);
         const idx1 = spring.modIndex(@as(i32, @intFromFloat(base)) + 1, n);
-        const p0 = sample_games[idx0].palette;
-        const p1 = sample_games[idx1].palette;
+        const p0 = self.games[idx0].palette;
+        const p1 = self.games[idx1].palette;
         return .{
             .accent = spring.lerpArgb(p0.accent, p1.accent, frac),
             .accent_hover = spring.lerpArgb(p0.accent_hover, p1.accent_hover, frac),
@@ -557,8 +588,6 @@ pub const AppState = struct {
         };
     }
 
-    /// Steps all active physics springs & animations.
-    /// Returns true if another frame is needed; false means 100% at rest (0% idle CPU/GPU!).
     pub fn tick(self: *AppState, raw_dt: f32) bool {
         const dt = std.math.clamp(raw_dt, 0.001, 0.05);
         var active = false;
@@ -574,7 +603,6 @@ pub const AppState = struct {
             active = true;
         }
 
-        // Critically damped detail & settings springs (zeta = 1.0 -> crisp, liquid, zero overshoot)
         const detail_cfg = spring.SpringConfig{
             .stiffness = 225.0,
             .damping = 30.0,
@@ -623,16 +651,8 @@ pub const AppState = struct {
         self.detail_scroll.target = std.math.clamp(self.detail_scroll.target, 0.0, self.detail_max_scroll);
         if (self.detail_scroll.step(dt, scroll_cfg)) active = true;
 
-        // Animated shimmer & simulated install progression when active
-        const idx = self.nearestIndex();
-        if (self.scenarios[idx] == .installing) {
+        if (self.op_active or self.catalog_loading or self.update_checking or self.update_installing) {
             self.shimmer_phase = @mod(self.shimmer_phase + dt * 0.95, 1.0);
-            self.install_progress += dt * 0.14;
-            if (self.install_progress >= 1.0) {
-                self.install_progress = 0.0;
-                self.scenarios[idx] = .installed;
-                self.showToast("Cài đặt bản Việt hóa thành công (đã tạo bản sao lưu gốc).");
-            }
             active = true;
         }
 
