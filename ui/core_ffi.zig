@@ -290,7 +290,7 @@ pub const CoreApi = struct {
             return null;
         }
         const msg = self.copyErr(err_ptr, err_buf);
-        return if (msg.len > 0) msg else "Không thể khởi tạo lõi GekkaHimaCore.";
+        return if (msg.len > 0) msg else "Không thể khởi tạo dữ liệu ứng dụng.";
     }
 
     pub fn setRuntimeMode(self: *const CoreApi, is_portable: bool) void {

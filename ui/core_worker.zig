@@ -90,6 +90,7 @@ pub const Job = struct {
 };
 
 pub const CoverRequest = struct {
+    gen: u64 = 0,
     game_index: usize = 0,
     url: state.FixedStr(512) = .{},
 };
@@ -129,6 +130,7 @@ pub const CoreEvent = struct {
     update_available: bool = false,
     is_portable: bool = true,
     uses_sqlite: bool = true,
+    gen: u64 = 0,
     index: usize = 0,
     str_a: state.FixedStr(512) = .{},
     str_b: state.FixedStr(512) = .{},
@@ -145,6 +147,7 @@ const QUEUE_CAP = 32;
 pub const CoreWorker = struct {
     core: *core_ffi.CoreApi,
     hwnd: HWND = null,
+    core_initialized: bool = false,
     stop_flag: std.atomic.Value(i32) = std.atomic.Value(i32).init(0),
     cancel_flag: i32 = 0,
 
@@ -181,6 +184,7 @@ pub const CoreWorker = struct {
     pub fn init(self: *CoreWorker, core: *core_ffi.CoreApi, hwnd: HWND) void {
         self.core = core;
         self.hwnd = hwnd;
+        self.core_initialized = false;
         self.stop_flag.store(0, .release);
         self.cancel_flag = 0;
 
@@ -245,11 +249,11 @@ pub const CoreWorker = struct {
         if (self.wake_ev != null) _ = SetEvent(self.wake_ev);
     }
 
-    pub fn enqueueCover(self: *CoreWorker, game_index: usize, url: []const u8) void {
+    pub fn enqueueCover(self: *CoreWorker, gen: u64, game_index: usize, url: []const u8) void {
         if (url.len == 0) return;
         EnterCriticalSection(&self.cover_cs);
         if (self.cover_count < QUEUE_CAP) {
-            var req = CoverRequest{ .game_index = game_index };
+            var req = CoverRequest{ .gen = gen, .game_index = game_index };
             req.url.set(url);
             self.cover_reqs[self.cover_tail] = req;
             self.cover_tail = (self.cover_tail + 1) % QUEUE_CAP;
@@ -323,17 +327,19 @@ pub const CoreWorker = struct {
 
         switch (job.kind) {
             .fetch_catalog => {
-                // Enforce compile-time runtime mode (installed vs portable) before initializing Core
-                self.core.setRuntimeMode(build_options.is_portable);
+                // Initialize Core + SQLite once; subsequent refreshes reuse open DB without reopening or hitching
+                if (!self.core_initialized) {
+                    self.core.setRuntimeMode(build_options.is_portable);
 
-                // Ensure Core initialized against real %APPDATA%\com.gekkahima.launcher + read-only config
-                var cfg_path_buf: [1024]u8 = undefined;
-                const bundled = findBundledConfigReadOnly(&cfg_path_buf);
-                if (self.core.initCoreWithMsg(null, bundled, false, &err_buf)) |init_err| {
-                    var ev = CoreEvent{ .kind = .catalog_failed, .ok = false };
-                    ev.str_a.set(init_err);
-                    self.pushEvent(ev);
-                    return;
+                    var cfg_path_buf: [1024]u8 = undefined;
+                    const bundled = findBundledConfigReadOnly(&cfg_path_buf);
+                    if (self.core.initCoreWithMsg(null, bundled, false, &err_buf)) |init_err| {
+                        var ev = CoreEvent{ .kind = .catalog_failed, .ok = false };
+                        ev.str_a.set(init_err);
+                        self.pushEvent(ev);
+                        return;
+                    }
+                    self.core_initialized = true;
                 }
 
                 var ev = CoreEvent{
@@ -643,6 +649,7 @@ fn coverThreadMain(param: ?*anyopaque) callconv(.winapi) DWORD {
             var ev = CoreEvent{
                 .kind = .cover_downloaded,
                 .ok = true,
+                .gen = req.gen,
                 .index = req.game_index,
             };
             ev.str_a.set(path_owned.slice());
@@ -726,14 +733,36 @@ pub fn applyHistoryJson(app: *state.AppState, json_bytes: []const u8) void {
     app.recomputeInstallStatesFromHistory();
 }
 
+/// Reconciles incoming catalog games IN-PLACE by game `id`:
+/// preserves existing GPU cover/ambient bitmaps, extracted palettes, and version lists
+/// whenever `image_url` is unchanged — eliminating GPU teardown flashes and UI-thread stalls.
 pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorker, json_bytes: []const u8, saved_dirs_json: ?[]const u8) void {
     const parsed = std.json.parseFromSlice([]JsonGameDto, std.heap.c_allocator, json_bytes, .{
         .ignore_unknown_fields = true,
     }) catch return;
     defer parsed.deinit();
 
-    // Preserve old GPU bitmaps only if reloading? Cleanly release old caches before repopulating
-    app.releaseGpuCaches();
+    // Snapshot active game id & previous games so unchanged GPU textures transfer cleanly
+    var prev_active_id: state.FixedStr(96) = .{};
+    if (app.game_count > 0) {
+        prev_active_id.set(app.games[app.nearestIndex()].id.slice());
+    }
+    var old_count: usize = app.game_count;
+    var old_games: []state.LiveGame = &.{};
+    if (old_count > 0) {
+        if (std.heap.c_allocator.alloc(state.LiveGame, old_count)) |buf| {
+            old_games = buf;
+            for (0..old_count) |k| old_games[k] = app.games[k];
+        } else |_| {
+            app.releaseGpuCaches();
+            old_count = 0;
+        }
+    }
+    defer if (old_games.len > 0) std.heap.c_allocator.free(old_games);
+    var transferred_gpu: [state.MAX_GAMES]bool = @splat(false);
+
+    app.catalog_gen +%= 1;
+    const gen = app.catalog_gen;
     app.game_count = 0;
 
     for (parsed.value, 0..) |dto, i| {
@@ -742,9 +771,6 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
         gm.* = .{};
         gm.id.set(dto.id);
         gm.slug.set(dto.slug);
-        var chap_buf: [16]u8 = undefined;
-        const chap = std.fmt.bufPrint(&chap_buf, "{d:0>2}", .{i + 1}) catch "01";
-        gm.chapter.set(chap);
         gm.title.set(dto.title);
         gm.description.set(dto.description);
         gm.note.set(dto.note);
@@ -769,7 +795,34 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
             gm.versions[0].changelog.set(dto.latestChangelog);
             gm.version_count = 1;
         }
+
+        // Reconcile against previous slot by game ID
+        for (0..old_count) |k| {
+            if (!std.mem.eql(u8, old_games[k].id.slice(), dto.id)) continue;
+            gm.saved_exe_path = old_games[k].saved_exe_path;
+            if (old_games[k].versions_loaded) {
+                gm.versions = old_games[k].versions;
+                gm.version_count = old_games[k].version_count;
+                gm.versions_loaded = true;
+            }
+            if (!transferred_gpu[k] and std.mem.eql(u8, old_games[k].image_url.slice(), dto.imageUrl) and old_games[k].cover_bitmap != null) {
+                gm.cover_bitmap = old_games[k].cover_bitmap;
+                gm.ambient_bitmap = old_games[k].ambient_bitmap;
+                gm.palette = old_games[k].palette;
+                gm.has_real_cover = old_games[k].has_real_cover;
+                transferred_gpu[k] = true;
+            }
+            break;
+        }
+
         app.game_count += 1;
+    }
+
+    // Release GPU bitmaps ONLY for removed games or games whose cover URL changed
+    for (0..old_count) |k| {
+        if (transferred_gpu[k]) continue;
+        if (old_games[k].cover_bitmap) |bmp| d2d.Gfx.destroyBitmap(bmp);
+        if (old_games[k].ambient_bitmap) |abmp| d2d.Gfx.destroyBitmap(abmp);
     }
 
     // Apply saved game_dirs from SQLite
@@ -786,12 +839,28 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
 
     app.recomputeInstallStatesFromHistory();
 
-    // Bake fast fallback cover + ambient caches immediately, then queue async real cover art fetches!
+    // Preserve currently viewed game smoothly across manual refreshes (zero carousel jerk)
+    if (old_count > 0 and prev_active_id.len > 0 and app.game_count > 0) {
+        if (app.findGameIndexById(prev_active_id.slice())) |new_idx| {
+            if (new_idx != app.nearestIndex()) {
+                app.focusGameIndex(new_idx);
+            }
+        } else {
+            const clamped = @min(app.nearestIndex(), app.game_count - 1);
+            app.focusGameIndex(clamped);
+        }
+    }
+
+    // Only bake fallback / download covers for NEW games or games whose cover is missing/changed
     for (0..app.game_count) |gi| {
-        if (g_opt) |g| app.bakeFallbackCoverForGame(g, gi);
-        const img_url = app.games[gi].image_url.slice();
-        if (img_url.len > 0) {
-            worker.enqueueCover(gi, img_url);
+        if (app.games[gi].cover_bitmap == null or app.games[gi].ambient_bitmap == null) {
+            if (g_opt) |g| app.bakeFallbackCoverForGame(g, gi);
+        }
+        if (!app.games[gi].has_real_cover) {
+            const img_url = app.games[gi].image_url.slice();
+            if (img_url.len > 0) {
+                worker.enqueueCover(gen, gi, img_url);
+            }
         }
     }
 }

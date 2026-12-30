@@ -72,8 +72,8 @@ pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
     // 5. Clean Frameless Windows 11 Titlebar
     drawTitlebar(g, app, pal, w, detail_t, settings_t);
 
-    // 6. Transient Fluent Toast notification
-    if (app.toast_ttl > 0.0) {
+    // 6. Transient Fluent Toast notification (analytical spring slide + fade)
+    if (app.toast_spring.value > 0.01) {
         drawToast(g, app, pal, w, h);
     }
 
@@ -135,7 +135,7 @@ fn drawEmptyOrLoadingHome(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette,
             true,
         );
         g.drawText(
-            "Đang tải danh sách bản Việt hóa và đồng bộ lịch sử từ SQLite",
+            "Đang tải danh sách bản Việt hóa...",
             .body_regular,
             13.0,
             .{ .x = cx - 260.0, .y = cy + 24.0, .w = 520.0, .h = 22.0 },
@@ -223,17 +223,23 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
     const gear_r = d2d.Rect{ .x = min_r.x - 40.0, .y = 4.0, .w = 34.0, .h = tb_h - 8.0 };
     const ref_r = d2d.Rect{ .x = gear_r.x - 38.0, .y = 4.0, .w = 34.0, .h = tb_h - 8.0 };
 
-    // Refresh catalog icon button
+    // Refresh catalog icon button (dt-driven smooth rotation + settle to 0°)
     const ref_hover = app.hover_kind == .title_refresh;
-    if (ref_hover) g.fillRoundedRect(ref_r, 6.0, 0x1AFFFFFF);
+    const ref_spinning = app.refresh_spinner.isActive() or app.catalog_loading;
+    if (ref_spinning) {
+        g.fillRoundedRect(ref_r, 6.0, spring.withAlpha(pal.accent, 0.22));
+    } else if (ref_hover) {
+        g.fillRoundedRect(ref_r, 6.0, 0x1AFFFFFF);
+    }
     icons.drawRefresh(
         g,
         ref_r.x + ref_r.w * 0.5,
         ref_r.y + ref_r.h * 0.5,
         14.0,
-        if (app.catalog_loading) pal.accent_light else if (ref_hover) 0xFFFFFFFF else 0xB8FFFFFF,
+        if (ref_spinning) pal.accent_light else if (ref_hover) 0xFFFFFFFF else 0xB8FFFFFF,
+        app.refresh_spinner.angle,
     );
-    app.pushHit(.title_refresh, 0, ref_r, true);
+    app.pushHit(.title_refresh, 0, ref_r, !app.catalog_loading and !app.op_active);
 
     // Settings gear button
     const gear_hover = app.hover_kind == .title_settings;
@@ -376,16 +382,9 @@ fn drawHomeStage(
             g.fillRoundedRect(card_rect, radius, spring.withAlpha(0xFF0A0C12, dim_alpha));
         }
 
-        // Poster chrome (Chapter badge, status pill, credits/installed tag)
+        // Poster chrome (clean cover card: status pill top-right + installed badge bottom-left when installed)
         const chrome_alpha = (1.0 - spring.smoothstep(0.04, 0.42, abs_d)) * opacity;
         if (chrome_alpha > 0.02) {
-            var chap_buf: [24]u8 = undefined;
-            const chap_txt = std.fmt.bufPrint(&chap_buf, "CHƯƠNG {s}", .{game.chapter.slice()}) catch game.chapter.slice();
-            const chap_r = d2d.Rect{ .x = card_rect.x + 16.0, .y = card_rect.y + 15.0, .w = 92.0, .h = 25.0 };
-            g.fillRoundedRect(chap_r, 12.5, spring.withAlpha(0xFF0A0C10, 0.72 * chrome_alpha));
-            g.drawRoundedRect(chap_r, 12.5, spring.withAlpha(0xFFFFFFFF, 0.16 * chrome_alpha), 1.0);
-            g.drawText(chap_txt, .body_semibold, 10.5, chap_r, spring.withAlpha(0xFFFFFFFF, 0.90 * chrome_alpha), .center, .center, true);
-
             drawStatusPill(g, app, game.release_state, card_rect.x + cw - 16.0, card_rect.y + 15.0, true, chrome_alpha);
 
             if (game.is_installed) {
@@ -442,33 +441,25 @@ fn drawHomeStage(
         }
     }
 
-    // Coupled Info & Primary CTA Block below poster
+    // Coupled Info & Primary CTA Block below poster (clean: title + short description + 2 buttons only)
     const active = &app.games[nearest];
     const frac_dist = @abs(app.cardSignedDistance(nearest));
     const settle_fade = 1.0 - spring.smoothstep(0.08, 0.48, frac_dist);
-    const info_alpha = home_fade * settle_fade;
+    const ref_t = spring.clamp01(app.refresh_settle.value);
+    const info_alpha = home_fade * settle_fade * spring.lerp(0.84, 1.0, ref_t);
     if (info_alpha > 0.02) {
-        const shift_y = (1.0 - settle_fade) * 8.0 + detail_t * 22.0;
-        const info_y = m.top_y + m.ph + 26.0 + shift_y;
+        const shift_y = (1.0 - settle_fade) * 8.0 + (1.0 - ref_t) * 6.0 + detail_t * 22.0;
+        const info_y = m.top_y + m.ph + 28.0 + shift_y;
         const info_w = @min(720.0, w - 120.0);
         const info_x = (w - info_w) * 0.5;
 
         g.pushOpacity(info_alpha);
 
-        var meta_buf: [160]u8 = undefined;
-        const ver_disp = if (active.vietnamese_version.len > 0) active.vietnamese_version.slice() else "0.0.0";
-        const meta_txt = std.fmt.bufPrint(&meta_buf, "Chương {s}  ·  {s}  ·  {s}", .{
-            active.chapter.slice(),
-            ver_disp,
-            active.engine_profile.slice(),
-        }) catch active.engine_profile.slice();
-        g.drawText(meta_txt, .body_semibold, 12.5, .{ .x = info_x, .y = info_y, .w = info_w, .h = 20.0 }, pal.accent_light, .center, .center, true);
-
         g.drawText(
             active.title.slice(),
             .display_bold,
             26.0,
-            .{ .x = info_x, .y = info_y + 24.0, .w = info_w, .h = 38.0 },
+            .{ .x = info_x, .y = info_y, .w = info_w, .h = 38.0 },
             app.tokens.ink,
             .center,
             .center,
@@ -479,20 +470,19 @@ fn drawHomeStage(
             active.description.slice(),
             .body_regular,
             13.5,
-            .{ .x = info_x + 30.0, .y = info_y + 66.0, .w = info_w - 60.0, .h = 44.0 },
+            .{ .x = info_x + 30.0, .y = info_y + 44.0, .w = info_w - 60.0, .h = 44.0 },
             app.tokens.ink_2,
             .center,
             .top,
             false,
         );
 
-        const btn_y = info_y + 122.0;
+        const btn_y = info_y + 102.0;
         const btn_h: f32 = 40.0;
         const is_soon = active.release_state == .coming_soon;
         const is_installed = active.is_installed;
         const is_busy = app.isOpRunningForGame(active.id.slice());
 
-        var cta_buf: [96]u8 = undefined;
         const cta_label: []const u8 = if (is_soon)
             "Sắp ra mắt"
         else if (is_busy)
@@ -500,9 +490,9 @@ fn drawHomeStage(
         else if (is_installed)
             "Chơi ngay"
         else
-            std.fmt.bufPrint(&cta_buf, "Cài bản Việt hóa {s}", .{ver_disp}) catch "Cài bản Việt hóa";
+            "Cài Việt hóa";
 
-        const cta_w: f32 = if (is_soon) 136.0 else if (is_installed) 146.0 else 216.0;
+        const cta_w: f32 = if (is_soon) 136.0 else if (is_installed) 146.0 else 156.0;
         const sec_w: f32 = 108.0;
         const total_w = cta_w + 12.0 + sec_w;
         const start_x = (w - total_w) * 0.5;
@@ -621,13 +611,6 @@ fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detai
 
     const chrome_a = 1.0 - spring.smoothstep(0.0, 0.26, detail_t);
     if (chrome_a > 0.01) {
-        var chap_buf: [24]u8 = undefined;
-        const chap_txt = std.fmt.bufPrint(&chap_buf, "CHƯƠNG {s}", .{game.chapter.slice()}) catch game.chapter.slice();
-        const chap_r = d2d.Rect{ .x = r.x + 16.0, .y = r.y + 15.0, .w = 92.0, .h = 25.0 };
-        g.fillRoundedRect(chap_r, 12.5, spring.withAlpha(0xFF0A0C10, 0.72 * chrome_a));
-        g.drawRoundedRect(chap_r, 12.5, spring.withAlpha(0xFFFFFFFF, 0.16 * chrome_a), 1.0);
-        g.drawText(chap_txt, .body_semibold, 10.5, chap_r, spring.withAlpha(0xFFFFFFFF, 0.90 * chrome_a), .center, .center, true);
-
         drawStatusPill(g, app, game.release_state, r.x + r.w - 16.0, r.y + 15.0, true, chrome_a);
     }
 
@@ -674,11 +657,10 @@ fn drawDetailView(
 
     const ver_disp = if (game.vietnamese_version.len > 0) game.vietnamese_version.slice() else "0.0.0";
     var meta_buf: [160]u8 = undefined;
-    const meta_txt = std.fmt.bufPrint(&meta_buf, "Chương {s}  ·  {s}  ·  {s}", .{
-        game.chapter.slice(),
+    const meta_txt = std.fmt.bufPrint(&meta_buf, "{s}  ·  {s}", .{
         ver_disp,
         game.engine_profile.slice(),
-    }) catch game.engine_profile.slice();
+    }) catch ver_disp;
     const meta_m = g.measureText(meta_txt, .body_semibold, 13.0, 460.0, 24.0, true);
     g.drawText(meta_txt, .body_semibold, 13.0, .{ .x = pad_x, .y = foot_y, .w = meta_m.width + 10.0, .h = 24.0 }, pal.accent_light, .left, .center, true);
     drawStatusPill(g, app, game.release_state, pad_x + meta_m.width + 18.0, foot_y, false, 1.0);
@@ -836,7 +818,7 @@ fn drawDetailView(
         } else if (app.op_current_file.len > 0)
             app.op_current_file.slice()
         else
-            "Đang xác minh toàn vẹn SHA-256 & xử lý an toàn...";
+            "Đang kiểm tra tính toàn vẹn và xử lý an toàn...";
         g.drawText(sub_txt, .mono, 11.0, .{ .x = pad_x, .y = prog_y + 39.0, .w = prog_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
         body_top_y = @max(body_top_y, prog_y + 70.0);
     } else if (has_err) {
@@ -929,7 +911,7 @@ fn drawDetailView(
             const note_txt = if (game.note.len > 0)
                 game.note.slice()
             else
-                "Tự động xác minh SHA-256 trước khi ghi và sao lưu tệp gốc để khôi phục an toàn.";
+                "Tự động kiểm tra tính toàn vẹn và sao lưu tệp gốc để khôi phục an toàn.";
             const note_y = content_y + 114.0;
             g.fillRoundedRect(.{ .x = pad_x, .y = note_y, .w = 3.0, .h = 44.0 }, 1.5, pal.accent_light);
             g.drawText(note_txt, .body_regular, 13.0, .{ .x = pad_x + 14.0, .y = note_y, .w = left_w - 14.0, .h = 48.0 }, app.tokens.ink_3, .left, .top, false);
@@ -992,7 +974,7 @@ fn drawDetailView(
         .history => {
             if (hist_count == 0) {
                 g.drawText(
-                    "Chưa có thao tác cài đặt hoặc khôi phục nào trong cơ sở dữ liệu cục bộ (SQLite).",
+                    "Chưa có lịch sử cài đặt hoặc khôi phục nào.",
                     .body_regular,
                     13.5,
                     .{ .x = pad_x, .y = content_y + 8.0, .w = content_w, .h = 36.0 },
@@ -1076,29 +1058,26 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
 
     // Group 1: Ứng dụng
     var y = top_y + 66.0;
-    g.drawText("ỨNG DỤNG & CƠ SỞ DỮ LIỆU", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+    g.drawText("ỨNG DỤNG", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
 
     icons.drawTag(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
-    g.drawText("Phiên bản launcher", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    var sub_buf: [160]u8 = undefined;
-    const sub_ver = std.fmt.bufPrint(&sub_buf, "Native Windows x64 · Direct2D 1.1 · Lua 5.5.1 · {s}", .{app.coreVersion()}) catch "Native Windows x64";
-    g.drawText(sub_ver, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 560.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+    g.drawText("Phiên bản", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
+    const ver_sub = if (app.is_portable)
+        "GekkaHima Launcher · Bản Portable"
+    else
+        "GekkaHima Launcher · Bản Cài đặt";
+    g.drawText(ver_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 480.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     g.drawText("v0.1.6", .mono, 12.5, .{ .x = x + inner_w - 140.0, .y = y, .w = 140.0, .h = 54.0 }, app.tokens.ink_2, .right, .center, true);
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
     y += 66.0;
 
-    icons.drawDesktop(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
-    g.drawText("Chế độ vận hành & Lưu trữ", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    const db_sub = if (app.storage_uses_sqlite)
-        (if (app.is_portable)
-            "Kết nối SQLite 3.55.0 tĩnh -> %APPDATA%\\com.gekkahima.launcher\\launcher.db"
-        else
-            "Kết nối SQLite cục bộ (sqlite3.dll -> %APPDATA%\\com.gekkahima.launcher\\launcher.db)")
-    else
-        "Chế độ dự phòng JSON cục bộ (%APPDATA%\\com.gekkahima.launcher\\launcher.state.json)";
-    g.drawText(db_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 520.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    g.drawText(if (app.is_portable) "Bản Portable (1 tệp)" else "Bản Cài đặt", .body_medium, 13.0, .{ .x = x + inner_w - 170.0, .y = y, .w = 170.0, .h = 54.0 }, app.tokens.ink_2, .right, .center, true);
+    icons.drawFolderOpen(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
+    g.drawText("Thư mục dữ liệu", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
+    g.drawText("Lưu cài đặt, lịch sử cài bản Việt hóa và bản sao lưu game", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 480.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+    const dir_r = d2d.Rect{ .x = x + inner_w - 140.0, .y = y + 10.0, .w = 140.0, .h = 34.0 };
+    drawButtonSubtle(g, app, dir_r, "Mở thư mục", app.hover_kind == .settings_open_data_dir);
+    if (can_hit) app.pushHit(.settings_open_data_dir, 0, dir_r, true);
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
     y += 86.0 + (1.0 - ease) * 10.0;
 
@@ -1106,20 +1085,18 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawText("CẬP NHẬT", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
 
-    icons.drawRefresh(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
+    icons.drawRefresh(g, x + 16.0, y + 26.0, 17.0, pal.accent_light, 0.0);
     g.drawText("Kiểm tra phiên bản mới", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
     const upd_sub = if (app.update_status_msg.len > 0)
         app.update_status_msg.slice()
-    else if (app.is_portable)
-        "Cập nhật nguyên tử 1 tệp .exe duy nhất qua GitHub Releases"
     else
-        "Cập nhật tự động qua gói cài đặt Inno Setup trên GitHub Releases";
+        "Tự động kiểm tra và tải phiên bản mới nhất của ứng dụng";
     g.drawText(upd_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
 
     if (app.update_available) {
         const inst_r = d2d.Rect{ .x = x + inner_w - 172.0, .y = y + 10.0, .w = 172.0, .h = 34.0 };
         if (app.update_installing) {
-            drawButtonDisabled(g, app, inst_r, if (app.is_portable) "Đang tải bản mới..." else "Đang chạy trình cài đặt...");
+            drawButtonDisabled(g, app, inst_r, "Đang cập nhật...");
         } else {
             drawButtonAccent(g, app, pal, inst_r, "Cập nhật ngay", false, app.hover_kind == .settings_install_update);
             if (can_hit) app.pushHit(.settings_install_update, 0, inst_r, true);
@@ -1137,35 +1114,24 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     y += 66.0;
 
     icons.drawExternalLink(g, x + 16.0, y + 26.0, 16.0, pal.accent_light);
-    g.drawText("Tải thủ công từ GitHub Releases", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 360.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    g.drawText("Mở trang phát hành chính thức trên trình duyệt mặc định", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    const rel_r = d2d.Rect{ .x = x + inner_w - 154.0, .y = y + 10.0, .w = 154.0, .h = 34.0 };
-    drawButtonSubtle(g, app, rel_r, "Mở trang Releases", app.hover_kind == .settings_open_releases);
+    g.drawText("Tải thủ công", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 360.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
+    g.drawText("Mở trang phát hành chính thức trên GitHub Releases", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+    const rel_r = d2d.Rect{ .x = x + inner_w - 168.0, .y = y + 10.0, .w = 168.0, .h = 34.0 };
+    drawButtonSubtle(g, app, rel_r, "Mở GitHub Releases", app.hover_kind == .settings_open_releases);
     if (can_hit) app.pushHit(.settings_open_releases, 0, rel_r, true);
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
     y += 86.0 + (1.0 - ease) * 14.0;
 
-    // Group 3: Giao diện & Vật liệu OS
-    g.drawText("GIAO DIỆN & CHỦ ĐỀ LUA 5.5.1", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+    // Group 3: Giao diện
+    g.drawText("GIAO DIỆN", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
 
     icons.drawDesktop(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
-    g.drawText("Vật liệu cửa sổ (Phím F9)", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    var os_buf: [128]u8 = undefined;
-    const os_sub = std.fmt.bufPrint(&os_buf, "Windows Build {d} · Tự động chuyển sang nền đặc trên Windows 10", .{app.os_build}) catch "Win11 Mica Alt / Win10 Fallback";
-    g.drawText(os_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    const bd_r = d2d.Rect{ .x = x + inner_w - 164.0, .y = y + 10.0, .w = 164.0, .h = 34.0 };
-    drawButtonSubtle(g, app, bd_r, if (app.mica_active) "Win11 Mica Alt" else "Win10 Nền đặc", app.hover_kind == .settings_toggle_backdrop);
+    g.drawText("Hiệu ứng nền trong suốt", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
+    g.drawText("Làm mờ nhẹ nền cửa sổ theo giao diện Windows", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+    const bd_r = d2d.Rect{ .x = x + inner_w - 124.0, .y = y + 10.0, .w = 124.0, .h = 34.0 };
+    drawButtonSubtle(g, app, bd_r, if (app.mica_active) "Đang bật" else "Đang tắt", app.hover_kind == .settings_toggle_backdrop);
     if (can_hit) app.pushHit(.settings_toggle_backdrop, 0, bd_r, true);
-    g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
-    y += 66.0;
-
-    icons.drawRefresh(g, x + 16.0, y + 26.0, 16.0, pal.accent_light);
-    g.drawText("Nạp lại chủ đề Lua (Phím F5)", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 360.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    g.drawText(app.tokens.name(), .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    const lua_r = d2d.Rect{ .x = x + inner_w - 164.0, .y = y + 10.0, .w = 164.0, .h = 34.0 };
-    drawButtonSubtle(g, app, lua_r, "Nạp lại fluent_dark.lua", app.hover_kind == .settings_reload_theme);
-    if (can_hit) app.pushHit(.settings_reload_theme, 0, lua_r, true);
 
     if (settings_t < 0.996) {
         g.resetTransform();
@@ -1289,13 +1255,14 @@ fn drawFloatingBackButton(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, 
 fn drawToast(g: *d2d.Gfx, app: *const state.AppState, pal: state.Palette, w: f32, h: f32) void {
     const txt = app.toastText();
     if (txt.len == 0) return;
-    const fade = spring.clamp01(app.toast_ttl * 2.5);
+    const fade = spring.clamp01(app.toast_spring.value);
+    if (fade <= 0.01) return;
     const m = g.measureText(txt, .body_medium, 13.0, 560.0, 36.0, true);
     const tw = @min(600.0, m.width + 54.0);
     const th: f32 = 38.0;
     const r = d2d.Rect{
         .x = (w - tw) * 0.5,
-        .y = h - 58.0 + (1.0 - fade) * 10.0,
+        .y = h - 58.0 + (1.0 - fade) * 12.0,
         .w = tw,
         .h = th,
     };

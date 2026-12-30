@@ -171,24 +171,35 @@ pub fn drawDesktop(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, color: u32) void {
     g.drawLine(cx - s * 0.45, cy + s * 0.92, cx + s * 0.45, cy + s * 0.92, color, sw);
 }
 
-pub fn drawRefresh(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, color: u32) void {
+pub fn drawRefresh(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, color: u32, angle_rad: f32) void {
     const r = size * 0.36;
     const sw = @max(1.3, size * 0.09);
+    const cos_a = @cos(angle_rad);
+    const sin_a = @sin(angle_rad);
+
     var pts: [18 * 2]f32 = undefined;
     for (0..18) |i| {
         const t = @as(f32, @floatFromInt(i)) / 17.0;
-        const a = -0.35 + t * 5.05;
+        const a = angle_rad - 0.35 + t * 5.05;
         pts[i * 2] = cx + @cos(a) * r;
         pts[i * 2 + 1] = cy + @sin(a) * r;
     }
     g.drawPolyline(&pts, color, sw, false, false);
-    const tip_x = pts[0];
-    const tip_y = pts[1];
-    const arrow = [_]f32{
-        tip_x - r * 0.45, tip_y - r * 0.08,
-        tip_x + r * 0.08, tip_y + r * 0.14,
-        tip_x + r * 0.06, tip_y - r * 0.46,
+
+    // Rotate arrowhead cleanly around (cx, cy) by angle_rad
+    const a0: f32 = -0.35;
+    const lx0 = @cos(a0) * r;
+    const ly0 = @sin(a0) * r;
+    const local_arrow = [_][2]f32{
+        .{ lx0 - r * 0.45, ly0 - r * 0.08 },
+        .{ lx0 + r * 0.08, ly0 + r * 0.14 },
+        .{ lx0 + r * 0.06, ly0 - r * 0.46 },
     };
+    var arrow: [6]f32 = undefined;
+    for (local_arrow, 0..) |p, idx| {
+        arrow[idx * 2] = cx + p[0] * cos_a - p[1] * sin_a;
+        arrow[idx * 2 + 1] = cy + p[0] * sin_a + p[1] * cos_a;
+    }
     g.drawPolyline(&arrow, color, sw, false, false);
 }
 

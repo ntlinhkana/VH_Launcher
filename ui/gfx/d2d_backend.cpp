@@ -13,6 +13,7 @@
 #include <dwrite.h>
 #include <wincodec.h>
 #include <shobjidl.h>
+#include <shlobj.h>
 #include <shellapi.h>
 
 #include <stdlib.h>
@@ -204,6 +205,26 @@ extern "C" GH_GFX_API int32_t gh_win_open_url_utf8(const char *url_utf8) {
     wchar_t wurl[1024];
     if (utf8_to_wide(url_utf8, strlen(url_utf8), wurl, 1024) <= 0) return 0;
     HINSTANCE res = ShellExecuteW(nullptr, L"open", wurl, nullptr, nullptr, SW_SHOWNORMAL);
+    return ((INT_PTR)res > 32) ? 1 : 0;
+}
+
+extern "C" GH_GFX_API int32_t gh_win_open_appdata_dir(void) {
+    wchar_t base[MAX_PATH];
+    memset(base, 0, sizeof(base));
+    if (SHGetFolderPathW(nullptr, CSIDL_APPDATA | CSIDL_FLAG_CREATE, nullptr, 0, base) != S_OK) {
+        return 0;
+    }
+    wchar_t dir[MAX_PATH + 64];
+    size_t blen = wcslen(base);
+    if (blen == 0 || blen >= MAX_PATH) return 0;
+    memcpy(dir, base, blen * sizeof(wchar_t));
+    if (dir[blen - 1] != L'\\' && dir[blen - 1] != L'/') {
+        dir[blen++] = L'\\';
+    }
+    const wchar_t suffix[] = L"com.gekkahima.launcher";
+    memcpy(dir + blen, suffix, sizeof(suffix));
+    CreateDirectoryW(dir, nullptr);
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", dir, nullptr, nullptr, SW_SHOWNORMAL);
     return ((INT_PTR)res > 32) ? 1 : 0;
 }
 

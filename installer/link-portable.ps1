@@ -210,6 +210,7 @@ if ($CompilerRtArchive) { $RtGroupArgs += $CompilerRtArchive }
 $ldArgs = @(
     "-b", "pei-x86-64",
     "--subsystem", "windows",
+    "--stack", "0x1000000",
     "--gc-sections",
     "--disable-auto-import",
     "-s",

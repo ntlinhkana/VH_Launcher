@@ -57,9 +57,10 @@ GH_GFX_API int32_t  gh_win_apply_backdrop(void *hwnd, int32_t enable_mica_alt);
 GH_GFX_API void     gh_win_enable_dpi_awareness(void);
 GH_GFX_API float    gh_win_get_dpi_scale(void *hwnd);
 
-/* Native Windows Vista/10/11 IFileOpenDialog (.exe picker, UTF-8 out) & URL open */
+/* Native Windows Vista/10/11 IFileOpenDialog (.exe picker, UTF-8 out), URL open & AppData folder open */
 GH_GFX_API int32_t  gh_win_pick_exe_dialog(void *owner_hwnd, char *out_utf8, size_t out_cap);
 GH_GFX_API int32_t  gh_win_open_url_utf8(const char *url_utf8);
+GH_GFX_API int32_t  gh_win_open_appdata_dir(void);
 
 /* Live file hot-reload helper (returns file write time or 0 if missing) */
 GH_GFX_API uint64_t gh_win_file_mtime_utf8(const char *path_utf8);

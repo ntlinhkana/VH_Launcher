@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const build_options = @import("build_options");
 const lua_host = @import("lua_host.zig");
 const core_ffi = @import("core_ffi.zig");
@@ -247,7 +248,6 @@ const ShellCtx = struct {
     cursor_hand: HCURSOR = null,
     qpc_freq: i64 = 1,
     last_qpc: i64 = 0,
-    drag_last_qpc: i64 = 0,
     anim_running: bool = false,
     needs_redraw: bool = false,
     tracking_mouse: bool = false,
@@ -263,7 +263,14 @@ const ShellCtx = struct {
         self.needs_redraw = true;
         if (self.anim_running) return;
         _ = QueryPerformanceCounter(&self.last_qpc);
+        self.app.dt_smoother.reset();
         self.anim_running = true;
+    }
+
+    fn nowSec(self: *const ShellCtx) f64 {
+        var now_qpc: i64 = 0;
+        _ = QueryPerformanceCounter(&now_qpc);
+        return @as(f64, @floatFromInt(now_qpc)) / @as(f64, @floatFromInt(@max(self.qpc_freq, 1)));
     }
 
     fn stopAnim(self: *ShellCtx) void {
@@ -358,10 +365,13 @@ const ShellCtx = struct {
         }
     }
 
-    fn requestCatalogFetch(self: *ShellCtx) void {
+    fn requestCatalogFetch(self: *ShellCtx, is_manual: bool) void {
+        if (self.app.catalog_loading or self.app.op_active) return;
         if (self.worker) |w| {
             self.app.catalog_loading = true;
+            self.app.catalog_manual_refresh = is_manual;
             self.app.catalog_error.clear();
+            self.app.refresh_spinner.start();
             w.enqueueJob(.{ .kind = .fetch_catalog });
             self.ensureAnimRunning();
         }
@@ -481,12 +491,15 @@ const ShellCtx = struct {
             defer core_worker.freeEventBuffers(ev);
             switch (ev.kind) {
                 .catalog_loaded => {
+                    const was_manual = self.app.catalog_manual_refresh;
                     self.app.catalog_loading = false;
+                    self.app.catalog_manual_refresh = false;
                     self.app.catalog_error.clear();
                     self.app.is_portable = ev.is_portable;
                     self.app.storage_uses_sqlite = ev.uses_sqlite;
+                    self.app.refresh_spinner.finish();
 
-                    if (ev.saved_backdrop.len > 0) {
+                    if (!self.app.initial_catalog_loaded and ev.saved_backdrop.len > 0) {
                         const want_mica = !std.mem.eql(u8, ev.saved_backdrop.slice(), "win10");
                         if (want_mica != self.app.mica_requested) {
                             self.app.mica_requested = want_mica;
@@ -501,16 +514,24 @@ const ShellCtx = struct {
                         const g_ptr: ?*d2d.Gfx = if (self.gfx != null) &self.gfx.? else null;
                         core_worker.applyGamesJson(&self.app, g_ptr, w, gj, ev.saved_dirs_json_buf);
                     }
-                    if (ev.last_game_id.len > 0) {
-                        if (self.app.findGameIndexById(ev.last_game_id.slice())) |gi| {
-                            self.app.track_spring.snap(@floatFromInt(gi));
+                    if (!self.app.initial_catalog_loaded) {
+                        self.app.initial_catalog_loaded = true;
+                        if (ev.last_game_id.len > 0) {
+                            if (self.app.findGameIndexById(ev.last_game_id.slice())) |gi| {
+                                self.app.track_spring.snap(@floatFromInt(gi));
+                            }
                         }
+                    } else if (was_manual) {
+                        self.app.triggerRefreshSettle();
+                        self.app.showToast("Đã cập nhật danh sách game.");
                     }
-                    self.requestRedraw();
+                    self.ensureAnimRunning();
                 },
 
                 .catalog_failed => {
                     self.app.catalog_loading = false;
+                    self.app.catalog_manual_refresh = false;
+                    self.app.refresh_spinner.finish();
                     self.app.is_portable = ev.is_portable;
                     self.app.storage_uses_sqlite = ev.uses_sqlite;
                     if (ev.history_json_buf) |hj| {
@@ -542,7 +563,7 @@ const ShellCtx = struct {
                 },
 
                 .cover_downloaded => {
-                    if (ev.ok and self.gfx != null) {
+                    if (ev.ok and self.gfx != null and ev.gen == self.app.catalog_gen) {
                         _ = self.app.applyRealCoverFile(&self.gfx.?, ev.index, ev.str_a.cstr());
                         self.requestRedraw();
                     }
@@ -589,10 +610,7 @@ const ShellCtx = struct {
                 .update_installed => {
                     self.app.update_installing = false;
                     if (ev.ok) {
-                        self.app.showToast(if (self.app.is_portable)
-                            "Đang áp dụng bản Portable mới và khởi động lại..."
-                        else
-                            "Đang chạy trình cài đặt cập nhật tự động và khởi động lại...");
+                        self.app.showToast("Đang cập nhật ứng dụng và khởi động lại...");
                         _ = PostMessageW(self.hwnd, WM_CLOSE, 0, 0);
                     } else {
                         self.app.update_status_msg.set(ev.str_a.slice());
@@ -609,10 +627,7 @@ const ShellCtx = struct {
         switch (hit.kind) {
             .none => {},
             .title_refresh => {
-                if (!self.app.catalog_loading and !self.app.op_active) {
-                    self.requestCatalogFetch();
-                    self.app.showToast("Đang làm mới danh sách bản Việt hóa từ máy chủ...");
-                }
+                self.requestCatalogFetch(true);
             },
             .title_settings => {
                 self.app.openSettings();
@@ -636,7 +651,7 @@ const ShellCtx = struct {
                 self.ensureAnimRunning();
             },
             .home_retry_catalog => {
-                self.requestCatalogFetch();
+                self.requestCatalogFetch(true);
             },
             .card => {
                 if (hit.index == idx) {
@@ -712,7 +727,7 @@ const ShellCtx = struct {
                         j.str_b.set(picked);
                         w.enqueueJob(j);
                     }
-                    self.app.showToast("Đã lưu đường dẫn tệp thực thi vào SQLite.");
+                    self.app.showToast("Đã lưu đường dẫn game.");
                     self.ensureAnimRunning();
                 }
             },
@@ -766,7 +781,15 @@ const ShellCtx = struct {
             },
             .settings_open_releases => {
                 _ = d2d.winOpenUrl("https://github.com/hian699/VH_Launcher/releases");
-                self.app.showToast("Đang mở trang GitHub Releases trên trình duyệt...");
+                self.app.showToast("Đang mở trang tải xuống trên trình duyệt...");
+                self.ensureAnimRunning();
+            },
+            .settings_open_data_dir => {
+                if (d2d.winOpenAppDataDir()) {
+                    self.app.showToast("Đang mở thư mục dữ liệu...");
+                } else {
+                    self.app.showToast("Không thể mở thư mục dữ liệu.");
+                }
                 self.ensureAnimRunning();
             },
             .settings_toggle_backdrop => {
@@ -774,13 +797,10 @@ const ShellCtx = struct {
                 self.applyBackdrop();
                 self.saveUiState("native-backdrop-mode", if (self.app.mica_requested) "mica" else "win10");
                 self.app.showToast(if (self.app.mica_active)
-                    "Đã bật nền Windows 11 Mica Alt."
+                    "Đã bật hiệu ứng nền trong suốt."
                 else
-                    "Đã chuyển sang chế độ nền đặc (Windows 10 Fallback).");
+                    "Đã tắt hiệu ứng nền trong suốt.");
                 self.ensureAnimRunning();
-            },
-            .settings_reload_theme => {
-                self.reloadLuaTheme(true);
             },
         }
         self.requestRedraw();
@@ -961,15 +981,6 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                 if (c.app.dragging_stage and c.app.game_count > 1) {
                     const dx = mx - c.app.drag_start_x;
                     if (@abs(dx) > 5.0) c.app.drag_moved = true;
-                    const step_dx = mx - c.app.drag_last_x;
-                    var now_qpc: i64 = 0;
-                    _ = QueryPerformanceCounter(&now_qpc);
-                    const dt_drag = std.math.clamp(
-                        @as(f32, @floatCast(@as(f64, @floatFromInt(now_qpc - c.drag_last_qpc)) / @as(f64, @floatFromInt(c.qpc_freq)))),
-                        0.004,
-                        0.05,
-                    );
-                    c.drag_last_qpc = now_qpc;
                     c.app.drag_last_x = mx;
 
                     const cards_per_px: f32 = 1.0 / 390.0;
@@ -979,8 +990,7 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                     }
                     c.app.track_spring.value = next_val;
                     c.app.track_spring.target = next_val;
-                    const inst_vel = -(step_dx * cards_per_px) / dt_drag;
-                    c.app.drag_velocity_cards = c.app.drag_velocity_cards * 0.52 + inst_vel * 0.48;
+                    c.app.vel_tracker.add(next_val, c.nowSec());
                     c.requestRedraw();
                     return 0;
                 }
@@ -1059,7 +1069,8 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                     c.app.drag_last_x = mx;
                     c.app.drag_start_track = c.app.track_spring.value;
                     c.app.drag_velocity_cards = 0.0;
-                    _ = QueryPerformanceCounter(&c.drag_last_qpc);
+                    c.app.vel_tracker.reset();
+                    c.app.vel_tracker.add(c.app.track_spring.value, c.nowSec());
                     _ = SetCapture(hwnd);
                     return 0;
                 }
@@ -1079,11 +1090,12 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                     if (!c.app.drag_moved) {
                         c.dispatchClick(c.app.hitTest(mx, my));
                     } else {
-                        var projected = c.app.track_spring.value + std.math.clamp(c.app.drag_velocity_cards * 0.22, -1.2, 1.2);
+                        const release_vel = c.app.vel_tracker.velocity(c.nowSec());
+                        var projected = c.app.track_spring.value + std.math.clamp(release_vel * 0.22, -1.2, 1.2);
                         projected = @round(projected);
                         if (c.app.game_count == 2) projected = std.math.clamp(projected, 0.0, 1.0);
                         c.app.track_spring.target = projected;
-                        c.app.track_spring.velocity = std.math.clamp(c.app.drag_velocity_cards, -8.0, 8.0);
+                        c.app.track_spring.velocity = std.math.clamp(release_vel, -8.0, 8.0);
                         c.ensureAnimRunning();
                     }
                     return 0;
@@ -1150,17 +1162,21 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                         }
                     },
                     VK_F5 => {
-                        c.reloadLuaTheme(true);
+                        if (comptime builtin.mode == .debug) {
+                            c.reloadLuaTheme(true);
+                        }
                     },
                     VK_F9 => {
-                        c.app.mica_requested = !c.app.mica_requested;
-                        c.applyBackdrop();
-                        c.saveUiState("native-backdrop-mode", if (c.app.mica_requested) "mica" else "win10");
-                        c.app.showToast(if (c.app.mica_active)
-                            "Đã bật nền Windows 11 Mica Alt (F9)."
-                        else
-                            "Đã chuyển sang nền đặc Windows 10 Fallback (F9).");
-                        c.ensureAnimRunning();
+                        if (comptime builtin.mode == .debug) {
+                            c.app.mica_requested = !c.app.mica_requested;
+                            c.applyBackdrop();
+                            c.saveUiState("native-backdrop-mode", if (c.app.mica_requested) "mica" else "win10");
+                            c.app.showToast(if (c.app.mica_active)
+                                "Đã bật hiệu ứng nền trong suốt."
+                            else
+                                "Đã tắt hiệu ứng nền trong suốt.");
+                            c.ensureAnimRunning();
+                        }
                     },
                     else => {},
                 }
@@ -1264,11 +1280,14 @@ pub fn runApp() !void {
     }
     const core_ver: []const u8 = if (core_opt) |*c| c.versionString() else "0.1.6";
 
-    var ctx = ShellCtx{
+    const ctx = try std.heap.c_allocator.create(ShellCtx);
+    defer std.heap.c_allocator.destroy(ctx);
+    ctx.* = .{
         .lua = lua,
         .core = core_opt,
-        .app = state.AppState.init(tokens, core_ver),
+        .app = .{ .tokens = tokens },
     };
+    ctx.app.core_version.set(core_ver);
     ctx.app.is_portable = build_options.is_portable;
     ctx.app.os_build = d2d.winBuildNumber();
     _ = QueryPerformanceFrequency(&ctx.qpc_freq);
@@ -1326,7 +1345,8 @@ pub fn runApp() !void {
     if (hwnd == null) return error.CreateWindowFailed;
 
     ctx.hwnd = hwnd;
-    _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, @bitCast(@intFromPtr(&ctx)));
+    _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, @bitCast(@intFromPtr(ctx)));
+    defer _ = SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
 
     ctx.applyBackdrop();
     _ = SetWindowPos(hwnd, null, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
@@ -1345,18 +1365,22 @@ pub fn runApp() !void {
         if (ctx.gfx) |*g| g.destroy();
     }
 
-    // Start background Core Worker + Cover Fetch Worker!
-    var worker_storage: core_worker.CoreWorker = undefined;
+    // Start background Core Worker + Cover Fetch Worker (heap-allocated to keep main stack tiny)
     if (ctx.core != null) {
-        worker_storage = .{ .core = &ctx.core.? };
-        worker_storage.init(&ctx.core.?, hwnd);
-        ctx.worker = &worker_storage;
-        ctx.requestCatalogFetch();
+        const w_ptr = try std.heap.c_allocator.create(core_worker.CoreWorker);
+        w_ptr.* = .{ .core = &ctx.core.? };
+        w_ptr.init(&ctx.core.?, hwnd);
+        ctx.worker = w_ptr;
+        ctx.app.catalog_loading = false;
+        ctx.requestCatalogFetch(false);
     } else {
         ctx.app.catalog_loading = false;
-        ctx.app.catalog_error.set("Không tìm thấy thư viện lõi gekkahima_core.dll.");
+        ctx.app.catalog_error.set("Thiếu tệp hệ thống của ứng dụng. Hãy cài đặt lại launcher.");
     }
-    defer if (ctx.worker) |w| w.deinit();
+    defer if (ctx.worker) |w| {
+        w.deinit();
+        std.heap.c_allocator.destroy(w);
+    };
 
     if (self_test) {
         // Wait up to 6s for live API catalog + SQLite DB + cover download, then exercise transitions!
@@ -1391,6 +1415,19 @@ pub fn runApp() !void {
             _ = ctx.app.tick(1.0 / 60.0);
             ctx.paintNow();
         }
+        ctx.app.closeSettings();
+        // Exercise non-blocking manual refresh cycle + spinner settle
+        ctx.requestCatalogFetch(true);
+        var rframes: usize = 0;
+        while ((ctx.app.catalog_loading or ctx.app.refresh_spinner.isActive()) and rframes < 360) : (rframes += 1) {
+            while (PeekMessageW(&msg, null, 0, 0, PM_REMOVE) != 0) {
+                _ = TranslateMessage(&msg);
+                _ = DispatchMessageW(&msg);
+            }
+            ctx.drainCoreEvents();
+            _ = ctx.app.tick(1.0 / 60.0);
+            ctx.paintNow();
+        }
 
         var out_buf: [320]u8 = undefined;
         const summary = std.fmt.bufPrint(
@@ -1415,8 +1452,10 @@ pub fn runApp() !void {
     _ = ShowWindow(hwnd, SW_SHOW);
     _ = UpdateWindow(hwnd);
 
-    if (ctx.theme_path != null) {
-        _ = SetTimer(hwnd, TIMER_THEME_WATCH, 1200, null);
+    if (comptime builtin.mode == .debug) {
+        if (ctx.theme_path != null) {
+            _ = SetTimer(hwnd, TIMER_THEME_WATCH, 1200, null);
+        }
     }
 
     var msg: MSG = undefined;

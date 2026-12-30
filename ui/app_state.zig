@@ -70,7 +70,6 @@ pub const LiveHistoryItem = struct {
 pub const LiveGame = struct {
     id: FixedStr(96) = .{},
     slug: FixedStr(96) = .{},
-    chapter: FixedStr(16) = .{},
     title: FixedStr(192) = .{},
     description: FixedStr(640) = .{},
     note: FixedStr(384) = .{},
@@ -132,8 +131,8 @@ pub const HitKind = enum {
     settings_check_update,
     settings_install_update,
     settings_open_releases,
+    settings_open_data_dir,
     settings_toggle_backdrop,
-    settings_reload_theme,
 };
 
 pub const HitTarget = struct {
@@ -175,7 +174,7 @@ pub fn stageLabel(stage: i32, is_uninstall: bool) []const u8 {
     return switch (stage) {
         core_ffi.GH_STAGE_PREPARE => if (is_uninstall) "Đang chuẩn bị khôi phục..." else "Đang tải thông tin gói bản dịch...",
         core_ffi.GH_STAGE_DOWNLOAD => "Đang tải xuống gói bản Việt hóa...",
-        core_ffi.GH_STAGE_VERIFY => "Đang xác minh toàn vẹn SHA-256...",
+        core_ffi.GH_STAGE_VERIFY => "Đang kiểm tra tính toàn vẹn tệp...",
         core_ffi.GH_STAGE_EXTRACT => "Đang giải nén tệp bản dịch...",
         core_ffi.GH_STAGE_BACKUP => "Đang sao lưu tệp gốc của game...",
         core_ffi.GH_STAGE_APPLY => "Đang áp dụng bản Việt hóa...",
@@ -224,6 +223,9 @@ pub const AppState = struct {
     games: [MAX_GAMES]LiveGame = @splat(.{}),
     game_count: usize = 0,
     catalog_loading: bool = true,
+    catalog_manual_refresh: bool = false,
+    initial_catalog_loaded: bool = false,
+    catalog_gen: u64 = 0,
     catalog_error: FixedStr(256) = .{},
 
     history: [MAX_HISTORY]LiveHistoryItem = @splat(.{}),
@@ -256,7 +258,7 @@ pub const AppState = struct {
     update_latest_ver: FixedStr(64) = .{},
     update_status_msg: FixedStr(256) = .{},
 
-    // Continuous physics springs (zero idle CPU when settled)
+    // Continuous analytical physics springs & DSA filters (zero idle CPU when settled)
     track_spring: spring.Spring = spring.Spring.init(0.0),
     detail_spring: spring.Spring = spring.Spring.init(0.0),
     settings_spring: spring.Spring = spring.Spring.init(0.0),
@@ -269,6 +271,11 @@ pub const AppState = struct {
     tilt_y_spring: spring.Spring = spring.Spring.init(0.0),
     detail_scroll: spring.Spring = spring.Spring.init(0.0),
     detail_max_scroll: f32 = 0.0,
+    refresh_spinner: spring.RefreshSpinner = .{},
+    refresh_settle: spring.Spring = spring.Spring.init(1.0),
+    toast_spring: spring.Spring = spring.Spring.init(0.0),
+    dt_smoother: spring.DtSmoother = .{},
+    vel_tracker: spring.VelocityTracker = .{},
 
     // Pointer / Drag state
     mouse_x: f32 = -1000.0,
@@ -467,12 +474,19 @@ pub const AppState = struct {
         const n = @min(msg.len, self.toast_buf.len);
         @memcpy(self.toast_buf[0..n], msg[0..n]);
         self.toast_len = n;
-        self.toast_ttl = 3.5;
+        self.toast_ttl = 3.2;
+        self.toast_spring.target = 1.0;
     }
 
     pub fn toastText(self: *const AppState) []const u8 {
-        if (self.toast_ttl <= 0.0) return "";
+        if (self.toast_len == 0 or (self.toast_ttl <= 0.0 and self.toast_spring.value <= 0.01)) return "";
         return self.toast_buf[0..self.toast_len];
+    }
+
+    pub fn triggerRefreshSettle(self: *AppState) void {
+        self.refresh_settle.value = 0.0;
+        self.refresh_settle.velocity = 0.0;
+        self.refresh_settle.target = 1.0;
     }
 
     pub fn stepCarousel(self: *AppState, delta: i32) void {
@@ -589,7 +603,7 @@ pub const AppState = struct {
     }
 
     pub fn tick(self: *AppState, raw_dt: f32) bool {
-        const dt = std.math.clamp(raw_dt, 0.001, 0.05);
+        const dt = self.dt_smoother.push(raw_dt);
         var active = false;
 
         if (!self.dragging_stage) {
@@ -651,6 +665,15 @@ pub const AppState = struct {
         self.detail_scroll.target = std.math.clamp(self.detail_scroll.target, 0.0, self.detail_max_scroll);
         if (self.detail_scroll.step(dt, scroll_cfg)) active = true;
 
+        if (self.refresh_spinner.step(dt)) active = true;
+
+        const settle_cfg = spring.SpringConfig{
+            .stiffness = 210.0,
+            .damping = 29.0,
+            .epsilon = 0.001,
+        };
+        if (self.refresh_settle.step(dt, settle_cfg)) active = true;
+
         if (self.op_active or self.catalog_loading or self.update_checking or self.update_installing) {
             self.shimmer_phase = @mod(self.shimmer_phase + dt * 0.95, 1.0);
             active = true;
@@ -658,9 +681,18 @@ pub const AppState = struct {
 
         if (self.toast_ttl > 0.0) {
             self.toast_ttl -= dt;
-            if (self.toast_ttl < 0.0) self.toast_ttl = 0.0;
+            if (self.toast_ttl <= 0.0) {
+                self.toast_ttl = 0.0;
+                self.toast_spring.target = 0.0;
+            }
             active = true;
         }
+        const toast_cfg = spring.SpringConfig{
+            .stiffness = 260.0,
+            .damping = 28.0,
+            .epsilon = 0.002,
+        };
+        if (self.toast_spring.step(dt, toast_cfg)) active = true;
 
         return active;
     }

@@ -62,6 +62,7 @@ extern "c" fn gh_win_enable_dpi_awareness() void;
 extern "c" fn gh_win_get_dpi_scale(hwnd: ?*anyopaque) f32;
 extern "c" fn gh_win_pick_exe_dialog(owner_hwnd: ?*anyopaque, out_utf8: [*]u8, out_cap: usize) i32;
 extern "c" fn gh_win_open_url_utf8(url_utf8: [*:0]const u8) i32;
+extern "c" fn gh_win_open_appdata_dir() i32;
 extern "c" fn gh_win_file_mtime_utf8(path_utf8: [*:0]const u8) u64;
 extern "c" fn gh_win_read_file_utf8(path_utf8: [*:0]const u8, out_buf: [*]u8, out_cap: usize, out_len: ?*usize) i32;
 
@@ -139,6 +140,10 @@ pub fn winPickExeDialog(owner_hwnd: ?*anyopaque, out_buf: []u8) ?[]const u8 {
 
 pub fn winOpenUrl(url: [*:0]const u8) bool {
     return gh_win_open_url_utf8(url) != 0;
+}
+
+pub fn winOpenAppDataDir() bool {
+    return gh_win_open_appdata_dir() != 0;
 }
 
 pub fn winFileMtime(path: [*:0]const u8) u64 {
