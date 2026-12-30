@@ -12,7 +12,10 @@ exports
   gh_core_free_string,
   gh_core_init,
   gh_core_shutdown,
+  gh_core_thread_attach,
+  gh_core_thread_detach,
   gh_core_set_runtime_mode,
+  gh_core_set_embedded_defaults,
   gh_core_is_portable,
   gh_core_storage_uses_sqlite,
   gh_core_validate_subpath,
@@ -33,4 +36,5 @@ exports
   gh_core_fetch_cover_file;
 
 begin
+  IsMultiThread := True;
 end.

@@ -12,7 +12,7 @@ extern "kernel32" fn GetModuleFileNameW(hModule: ?HMODULE, lpFilename: [*]u16, n
 
 const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x00000008;
 
-pub const GH_ABI_VERSION: u32 = 2;
+pub const GH_ABI_VERSION: u32 = 3;
 pub const GH_OK: i32 = 0;
 pub const GH_ERR_INVALID_ARG: i32 = -1;
 pub const GH_ERR_BUFFER_TOO_SMALL: i32 = -2;
@@ -46,6 +46,7 @@ const FnFreeString = *const fn (?[*:0]u8) callconv(.c) void;
 const FnInit = *const fn (?[*:0]const u8, ?[*:0]const u8, i32, *?[*:0]u8) callconv(.c) i32;
 const FnShutdown = *const fn () callconv(.c) void;
 const FnSetInt1 = *const fn (i32) callconv(.c) void;
+const FnSetEmbeddedDefaults = *const fn (?[*:0]const u8, ?[*:0]const u8, ?[*:0]const u8) callconv(.c) void;
 const FnInt0 = *const fn () callconv(.c) i32;
 const FnValidateSubpath = *const fn ([*:0]const u8, [*]u8, usize) callconv(.c) i32;
 const FnGetJson0 = *const fn (*?[*:0]u8, *?[*:0]u8) callconv(.c) i32;
@@ -63,7 +64,10 @@ const StaticCoreExterns = struct {
     extern "c" fn gh_core_free_string(ptr: ?[*:0]u8) void;
     extern "c" fn gh_core_init(app_data_override: ?[*:0]const u8, bundled_cfg: ?[*:0]const u8, force_json: i32, out_err: *?[*:0]u8) i32;
     extern "c" fn gh_core_shutdown() void;
+    extern "c" fn gh_core_thread_attach() void;
+    extern "c" fn gh_core_thread_detach() void;
     extern "c" fn gh_core_set_runtime_mode(is_portable: i32) void;
+    extern "c" fn gh_core_set_embedded_defaults(embedded_json: ?[*:0]const u8, api_base_url: ?[*:0]const u8, api_secret: ?[*:0]const u8) void;
     extern "c" fn gh_core_is_portable() i32;
     extern "c" fn gh_core_storage_uses_sqlite() i32;
     extern "c" fn gh_core_validate_subpath(input: [*:0]const u8, out_buf: [*]u8, out_cap: usize) i32;
@@ -117,7 +121,10 @@ pub const CoreApi = struct {
     free_string_fn: FnFreeString,
     init_fn: FnInit,
     shutdown_fn: FnShutdown,
+    thread_attach_fn: FnShutdown,
+    thread_detach_fn: FnShutdown,
     set_runtime_mode_fn: FnSetInt1,
+    set_embedded_defaults_fn: FnSetEmbeddedDefaults,
     is_portable_fn: FnInt0,
     storage_uses_sqlite_fn: FnInt0,
     validate_subpath_fn: FnValidateSubpath,
@@ -147,7 +154,10 @@ pub const CoreApi = struct {
                 .free_string_fn = &StaticCoreExterns.gh_core_free_string,
                 .init_fn = &StaticCoreExterns.gh_core_init,
                 .shutdown_fn = &StaticCoreExterns.gh_core_shutdown,
+                .thread_attach_fn = &StaticCoreExterns.gh_core_thread_attach,
+                .thread_detach_fn = &StaticCoreExterns.gh_core_thread_detach,
                 .set_runtime_mode_fn = &StaticCoreExterns.gh_core_set_runtime_mode,
+                .set_embedded_defaults_fn = &StaticCoreExterns.gh_core_set_embedded_defaults,
                 .is_portable_fn = &StaticCoreExterns.gh_core_is_portable,
                 .storage_uses_sqlite_fn = &StaticCoreExterns.gh_core_storage_uses_sqlite,
                 .validate_subpath_fn = &StaticCoreExterns.gh_core_validate_subpath,
@@ -215,7 +225,10 @@ pub const CoreApi = struct {
             .free_string_fn = try lookup(FnFreeString, mod, "gh_core_free_string"),
             .init_fn = try lookup(FnInit, mod, "gh_core_init"),
             .shutdown_fn = try lookup(FnShutdown, mod, "gh_core_shutdown"),
+            .thread_attach_fn = try lookup(FnShutdown, mod, "gh_core_thread_attach"),
+            .thread_detach_fn = try lookup(FnShutdown, mod, "gh_core_thread_detach"),
             .set_runtime_mode_fn = try lookup(FnSetInt1, mod, "gh_core_set_runtime_mode"),
+            .set_embedded_defaults_fn = try lookup(FnSetEmbeddedDefaults, mod, "gh_core_set_embedded_defaults"),
             .is_portable_fn = try lookup(FnInt0, mod, "gh_core_is_portable"),
             .storage_uses_sqlite_fn = try lookup(FnInt0, mod, "gh_core_storage_uses_sqlite"),
             .validate_subpath_fn = try lookup(FnValidateSubpath, mod, "gh_core_validate_subpath"),
@@ -295,6 +308,23 @@ pub const CoreApi = struct {
 
     pub fn setRuntimeMode(self: *const CoreApi, is_portable: bool) void {
         self.set_runtime_mode_fn(if (is_portable) 1 else 0);
+    }
+
+    pub fn threadAttach(self: *const CoreApi) void {
+        self.thread_attach_fn();
+    }
+
+    pub fn threadDetach(self: *const CoreApi) void {
+        self.thread_detach_fn();
+    }
+
+    pub fn setEmbeddedDefaults(
+        self: *const CoreApi,
+        embedded_config_json: ?[*:0]const u8,
+        api_base_url: ?[*:0]const u8,
+        api_secret: ?[*:0]const u8,
+    ) void {
+        self.set_embedded_defaults_fn(embedded_config_json, api_base_url, api_secret);
     }
 
     pub fn isPortable(self: *const CoreApi) bool {
@@ -485,11 +515,11 @@ fn lookup(comptime T: type, mod: HMODULE, name: [*:0]const u8) !T {
     return @ptrCast(@alignCast(raw));
 }
 
-test "CoreApi loads FPC 3.2.4 gekkahima_core.dll ABI v2 and verifies storage roundtrip" {
+test "CoreApi loads FPC 3.2.4 gekkahima_core.dll ABI v3 and verifies storage roundtrip" {
     var core = try CoreApi.loadDefault();
     defer core.deinit();
 
-    try std.testing.expectEqual(@as(u32, 2), core.abiVersion());
+    try std.testing.expectEqual(@as(u32, 3), core.abiVersion());
     try std.testing.expectEqualStrings("GekkaHimaCore/0.2.0-fpc3.2.4", core.versionString());
     try std.testing.expectEqual(@as(i32, 42), core.ping(19, 23));
 

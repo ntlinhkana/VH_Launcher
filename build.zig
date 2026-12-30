@@ -152,8 +152,38 @@ pub fn build(b: *std.Build) void {
     const include_config = b.option(
         []const u8,
         "config-file",
-        "Optional path to a local launcher.config.json for release packaging (never committed)",
+        "Optional path to a local launcher.config.json to embed & bundle at build time (never committed)",
     ) orelse "";
+
+    const opt_api_base_url = b.option(
+        []const u8,
+        "api-base-url",
+        "Optional compile-time default API base URL (falls back to GEKKAHIMA_API_BASE_URL env var)",
+    );
+    const opt_api_secret = b.option(
+        []const u8,
+        "api-secret",
+        "Optional compile-time default API secret (falls back to GEKKAHIMA_API_SECRET env var)",
+    );
+
+    const resolved_api_base_url = std.mem.trim(u8, opt_api_base_url orelse (b.graph.environ_map.get("GEKKAHIMA_API_BASE_URL") orelse ""), " \t\r\n");
+    const resolved_api_secret = std.mem.trim(u8, opt_api_secret orelse (b.graph.environ_map.get("GEKKAHIMA_API_SECRET") orelse ""), " \t\r\n");
+    const api_base_url_buf = b.allocator.alloc(u8, resolved_api_base_url.len + 1) catch @panic("OOM");
+    @memcpy(api_base_url_buf[0..resolved_api_base_url.len], resolved_api_base_url);
+    api_base_url_buf[resolved_api_base_url.len] = 0;
+    const api_base_url_z: [:0]const u8 = api_base_url_buf[0..resolved_api_base_url.len :0];
+
+    const api_secret_buf = b.allocator.alloc(u8, resolved_api_secret.len + 1) catch @panic("OOM");
+    @memcpy(api_secret_buf[0..resolved_api_secret.len], resolved_api_secret);
+    api_secret_buf[resolved_api_secret.len] = 0;
+    const api_secret_z: [:0]const u8 = api_secret_buf[0..resolved_api_secret.len :0];
+
+    const cfg_wf = b.addWriteFiles();
+    const embedded_cfg_path: std.Build.LazyPath = if (include_config.len > 0)
+        cfg_wf.addCopyFile(.{ .cwd_relative = include_config }, "embedded_config.json")
+    else
+        cfg_wf.add("embedded_config.json", "");
+    const empty_cfg_path = b.addWriteFiles().add("embedded_config.json", "");
 
     const installed_dir: std.Build.InstallDir = .{ .custom = "installed" };
 
@@ -161,12 +191,18 @@ pub fn build(b: *std.Build) void {
     app_build_options.addOption(bool, "is_portable", dist == .portable);
     app_build_options.addOption(bool, "static_core", dist == .portable);
     app_build_options.addOption([]const u8, "dist_mode", if (dist == .portable) "portable" else "installed");
+    app_build_options.addOption([:0]const u8, "api_base_url", api_base_url_z);
+    app_build_options.addOption([:0]const u8, "api_secret", api_secret_z);
+    app_build_options.addOption(bool, "has_embedded_config", include_config.len > 0 or resolved_api_base_url.len > 0);
 
-    // Test options always use dynamic gekkahima_core.dll + sqlite3.dll for FFI & unit test coverage
+    // Test options always use dynamic gekkahima_core.dll + sqlite3.dll and never embed production secrets
     const test_build_options = b.addOptions();
     test_build_options.addOption(bool, "is_portable", false);
     test_build_options.addOption(bool, "static_core", false);
     test_build_options.addOption([]const u8, "dist_mode", "installed");
+    test_build_options.addOption([:0]const u8, "api_base_url", "");
+    test_build_options.addOption([:0]const u8, "api_secret", "");
+    test_build_options.addOption(bool, "has_embedded_config", false);
 
     const lua_dep = b.dependency("lua", .{});
     const lua_src = lua_dep.path("src");
@@ -340,6 +376,9 @@ pub fn build(b: *std.Build) void {
         app_mod.addAnonymousImport("fluent_dark.lua", .{
             .root_source_file = b.path("themes/fluent_dark.lua"),
         });
+        app_mod.addAnonymousImport("embedded_config.json", .{
+            .root_source_file = embedded_cfg_path,
+        });
         app_mod.linkLibrary(lua_dll);
         app_mod.linkLibrary(gfx_dll);
         for (shell_win_libs) |lib_name| {
@@ -382,6 +421,14 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&install_sqlite_dll.step);
         b.getInstallStep().dependOn(&install_theme.step);
         b.getInstallStep().dependOn(&install_default_cfg.step);
+        if (include_config.len > 0) {
+            const install_prod_cfg = b.addInstallFileWithDir(
+                embedded_cfg_path,
+                installed_dir,
+                "config/launcher.config.json",
+            );
+            b.getInstallStep().dependOn(&install_prod_cfg.step);
+        }
         b.getInstallStep().dependOn(&install_notices.step);
     } else {
         // ── Approach B: True Single-File Portable Executable (zig-out/portable/GekkaHimaLauncher_x64-portable.exe) ──
@@ -400,6 +447,9 @@ pub fn build(b: *std.Build) void {
         portable_ui_mod.addOptions("build_options", app_build_options);
         portable_ui_mod.addAnonymousImport("fluent_dark.lua", .{
             .root_source_file = b.path("themes/fluent_dark.lua"),
+        });
+        portable_ui_mod.addAnonymousImport("embedded_config.json", .{
+            .root_source_file = embedded_cfg_path,
         });
 
         // Lua 5.5.1 static C sources
@@ -502,6 +552,9 @@ pub fn build(b: *std.Build) void {
     test_mod.linkLibrary(lua_static_lib);
     test_mod.addAnonymousImport("fluent_dark.lua", .{
         .root_source_file = b.path("themes/fluent_dark.lua"),
+    });
+    test_mod.addAnonymousImport("embedded_config.json", .{
+        .root_source_file = empty_cfg_path,
     });
 
     const zig_tests = b.addTest(.{

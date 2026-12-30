@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const build_options = @import("build_options");
 const core_ffi = @import("core_ffi.zig");
 const state = @import("app_state.zig");
@@ -36,10 +37,9 @@ extern "user32" fn PostMessageW(hWnd: HWND, Msg: u32, wParam: usize, lParam: isi
 const INFINITE: DWORD = 0xFFFFFFFF;
 const CP_UTF8: u32 = 65001;
 
-const BUNDLED_CONFIG_CANDIDATES = [_][*:0]const u8{
+const DEV_CONFIG_CANDIDATES = [_][*:0]const u8{
     "config\\launcher.config.json",
     "..\\..\\..\\src-tauri\\config\\launcher.config.json",
-    "F:\\VH_Launcher\\src-tauri\\config\\launcher.config.json",
 };
 
 fn buildExeRelativePathUtf8(rel_subpath: []const u8, out_buf: *[1024]u8) ?[*:0]const u8 {
@@ -64,8 +64,10 @@ fn findBundledConfigReadOnly(out_buf: *[1024]u8) ?[*:0]const u8 {
     if (buildExeRelativePathUtf8("config\\launcher.config.json", out_buf)) |p| {
         if (d2d.winFileMtime(p) != 0) return p;
     }
-    for (BUNDLED_CONFIG_CANDIDATES) |p| {
-        if (d2d.winFileMtime(p) != 0) return p;
+    if (comptime builtin.mode == .debug) {
+        for (DEV_CONFIG_CANDIDATES) |p| {
+            if (d2d.winFileMtime(p) != 0) return p;
+        }
     }
     return null;
 }
@@ -128,7 +130,7 @@ pub const CoreEvent = struct {
     ok: bool = true,
     is_uninstall: bool = false,
     update_available: bool = false,
-    is_portable: bool = true,
+    is_portable: bool = build_options.is_portable,
     uses_sqlite: bool = true,
     gen: u64 = 0,
     index: usize = 0,
@@ -330,6 +332,13 @@ pub const CoreWorker = struct {
                 // Initialize Core + SQLite once; subsequent refreshes reuse open DB without reopening or hitching
                 if (!self.core_initialized) {
                     self.core.setRuntimeMode(build_options.is_portable);
+
+                    const embedded_cfg: [:0]const u8 = @embedFile("embedded_config.json");
+                    self.core.setEmbeddedDefaults(
+                        if (embedded_cfg.len > 0) embedded_cfg.ptr else null,
+                        if (build_options.api_base_url.len > 0) build_options.api_base_url.ptr else null,
+                        if (build_options.api_secret.len > 0) build_options.api_secret.ptr else null,
+                    );
 
                     var cfg_path_buf: [1024]u8 = undefined;
                     const bundled = findBundledConfigReadOnly(&cfg_path_buf);
@@ -628,6 +637,8 @@ fn workerProgressCallback(
 
 fn coreThreadMain(param: ?*anyopaque) callconv(.winapi) DWORD {
     const self: *CoreWorker = @ptrCast(@alignCast(param orelse return 0));
+    self.core.threadAttach();
+    defer self.core.threadDetach();
     while (self.stop_flag.load(.acquire) == 0) {
         if (self.popJob()) |job| {
             self.executeJob(&job);
@@ -640,6 +651,8 @@ fn coreThreadMain(param: ?*anyopaque) callconv(.winapi) DWORD {
 
 fn coverThreadMain(param: ?*anyopaque) callconv(.winapi) DWORD {
     const self: *CoreWorker = @ptrCast(@alignCast(param orelse return 0));
+    self.core.threadAttach();
+    defer self.core.threadDetach();
     var err_buf: [256]u8 = undefined;
     while (self.stop_flag.load(.acquire) == 0) {
         if (self.popCoverReq()) |req| {

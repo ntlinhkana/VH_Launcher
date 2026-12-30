@@ -181,8 +181,8 @@ if (-not $ResFile) {
 #      SizeOfImage accurately across .rsrc instead of truncating SizeOfImage before .rsrc.
 $resText = Get-Content $ResFile.FullName -Raw
 $resFixed = $resText `
-    -replace '\*\(\.pdata\)', '*(.pdata .pdata.*)' `
-    -replace '(\.pdata\s+BLOCK\(__section_alignment__\)\s*:\s*\{)', ".xdata BLOCK(__section_alignment__) : { *(.xdata .xdata.*) }`r`n  `$1" `
+    -replace '\*\(\.pdata\)', 'KEEP(*(.pdata .pdata.*))' `
+    -replace '(\.pdata\s+BLOCK\(__section_alignment__\)\s*:\s*\{)', ".xdata BLOCK(__section_alignment__) : { KEEP(*(.xdata .xdata.*)) }`r`n  `$1" `
     -replace '(?s)\.rsrc\s+BLOCK\(__section_alignment__\)\s*:\s*\{[^}]*\}', '' `
     -replace '(\.idata\s+BLOCK\(__section_alignment__\)\s*:\s*\{)', ".rsrc BLOCK(__section_alignment__) : { *(.rsrc) *(SORT(.rsrc`$*)) }`r`n  `$1"
 $FixedResPath = Join-Path $WorkDir "link_portable.res"

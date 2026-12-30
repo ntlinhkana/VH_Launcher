@@ -1432,11 +1432,12 @@ pub fn runApp() !void {
         var out_buf: [320]u8 = undefined;
         const summary = std.fmt.bufPrint(
             &out_buf,
-            "SELF_TEST_OK | Games={d} SQLite={} Portable={} RealCover0={} OS={d} Mica={} Core={s}\n",
+            "SELF_TEST_OK | Games={d} SQLite={} Portable={} EmbeddedCfg={} RealCover0={} OS={d} Mica={} Core={s}\n",
             .{
                 ctx.app.game_count,
                 ctx.app.storage_uses_sqlite,
                 ctx.app.is_portable,
+                build_options.has_embedded_config,
                 if (ctx.app.game_count > 0) ctx.app.games[0].has_real_cover else false,
                 ctx.app.os_build,
                 ctx.app.mica_active,

@@ -35,6 +35,8 @@ if (-not [string]::IsNullOrWhiteSpace($IncludeConfig)) {
         throw "Specified IncludeConfig path not found: $IncludeConfig"
     }
     $ResolvedConfig = (Resolve-Path $IncludeConfig).Path
+} elseif ([string]::IsNullOrWhiteSpace($env:GEKKAHIMA_API_BASE_URL)) {
+    Write-Warning "Neither -IncludeConfig nor GEKKAHIMA_API_BASE_URL was supplied. Packaged binaries will use placeholder https://api.gekkahima.com unless configured at runtime."
 }
 
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null

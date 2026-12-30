@@ -608,7 +608,10 @@ end;
 function GhGetAppDataDir: UTF8String;
 var
   Buf: array[0..MAX_PATH] of WideChar;
+  EnvOverride: UTF8String;
 begin
+  EnvOverride := Trim(GhGetEnvUtf8('GEKKAHIMA_APPDATA_DIR'));
+  if EnvOverride <> '' then Exit(StripTrailingSeps(EnvOverride));
   FillChar(Buf, SizeOf(Buf), 0);
   if SHGetFolderPathW(0, CSIDL_APPDATA or CSIDL_FLAG_CREATE, 0, 0, @Buf[0]) = S_OK then
     Result := GhJoinPath(WideToUtf8(UnicodeString(PWideChar(@Buf[0]))), 'com.gekkahima.launcher')

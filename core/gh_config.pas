@@ -77,6 +77,11 @@ type
 function GhDefaultApiBaseUrl: UTF8String;
 function GhDefaultLauncherSecret: UTF8String;
 function GhDefaultLauncherConfig: TLauncherConfig;
+procedure GhSetEmbeddedDefaults(
+  const EmbeddedConfigJson: UTF8String;
+  const CompiledApiBaseUrl: UTF8String;
+  const CompiledApiSecret: UTF8String
+);
 
 function GhParseLauncherConfigJson(const JsonText: UTF8String; out Cfg: TLauncherConfig; out ErrMsg: UTF8String): Boolean;
 function GhSerializeLauncherConfigJson(const Cfg: TLauncherConfig): UTF8String;
@@ -116,6 +121,11 @@ implementation
 uses
   gh_winfs;
 
+var
+  GEmbeddedConfigJson: UTF8String = '';
+  GCompiledApiBaseUrl: UTF8String = '';
+  GCompiledApiSecret: UTF8String = '';
+
 function TrimTrailingSlash(const S: UTF8String): UTF8String;
 begin
   Result := Trim(S);
@@ -133,18 +143,35 @@ begin
   Result := (S = FALLBACK_API_BASE_URL) or (Pos('api.gekkahima.com', S) > 0);
 end;
 
+procedure GhSetEmbeddedDefaults(
+  const EmbeddedConfigJson: UTF8String;
+  const CompiledApiBaseUrl: UTF8String;
+  const CompiledApiSecret: UTF8String
+);
+begin
+  GEmbeddedConfigJson := Trim(EmbeddedConfigJson);
+  GCompiledApiBaseUrl := TrimTrailingSlash(CompiledApiBaseUrl);
+  GCompiledApiSecret := Trim(CompiledApiSecret);
+end;
+
 function GhDefaultApiBaseUrl: UTF8String;
 var
   EnvVal: UTF8String;
 begin
   EnvVal := Trim(GhGetEnvUtf8('GEKKAHIMA_API_BASE_URL'));
   if EnvVal <> '' then Exit(TrimTrailingSlash(EnvVal));
+  if GCompiledApiBaseUrl <> '' then Exit(GCompiledApiBaseUrl);
   Result := FALLBACK_API_BASE_URL;
 end;
 
 function GhDefaultLauncherSecret: UTF8String;
+var
+  EnvVal: UTF8String;
 begin
-  Result := Trim(GhGetEnvUtf8('GEKKAHIMA_API_SECRET'));
+  EnvVal := Trim(GhGetEnvUtf8('GEKKAHIMA_API_SECRET'));
+  if EnvVal <> '' then Exit(EnvVal);
+  if GCompiledApiSecret <> '' then Exit(GCompiledApiSecret);
+  Result := '';
 end;
 
 function GhDefaultLauncherConfig: TLauncherConfig;
@@ -196,6 +223,7 @@ end;
 
 function GhParseLauncherConfigJson(const JsonText: UTF8String; out Cfg: TLauncherConfig; out ErrMsg: UTF8String): Boolean;
 var
+  CleanText: UTF8String;
   RootData: TJSONData;
   RootObj, RelObj, ItemObj: TJSONObject;
   Arr: TJSONArray;
@@ -204,8 +232,12 @@ begin
   FillChar(Cfg, SizeOf(Cfg), 0);
   ErrMsg := '';
   RootData := nil;
+  CleanText := JsonText;
+  // Strip UTF-8 BOM (EF BB BF) written by Notepad / PowerShell Set-Content -Encoding UTF8
+  if (Length(CleanText) >= 3) and (CleanText[1] = #$EF) and (CleanText[2] = #$BB) and (CleanText[3] = #$BF) then
+    Delete(CleanText, 1, 3);
   try
-    RootData := GetJSON(String(JsonText));
+    RootData := GetJSON(String(CleanText));
     if (RootData = nil) or (RootData.JSONType <> jtObject) then
     begin
       ErrMsg := 'Launcher config root is not a JSON object';
@@ -677,14 +709,16 @@ function GhEnsureAndLoadLauncherConfig(
 var
   TargetPath: UTF8String;
   DefaultBytes, UserBytes: TBytes;
-  DefaultText, UserText: UTF8String;
-  HasBundled: Boolean;
+  DefaultText, UserText, EnvOrCompiledUrl, EnvOrCompiledSecret: UTF8String;
+  HasBundled, UserUpdated: Boolean;
   DefaultCfg, UserCfg, Merged: TLauncherConfig;
   IsLocked: Boolean;
 begin
   FillChar(Cfg, SizeOf(Cfg), 0);
   ErrMsg := '';
   TargetPath := UserConfigPath(AppDataDir);
+  EnvOrCompiledUrl := GhDefaultApiBaseUrl;
+  EnvOrCompiledSecret := GhDefaultLauncherSecret;
   HasBundled := (BundledConfigPath <> '') and GhFileExists(BundledConfigPath);
 
   if HasBundled then
@@ -695,6 +729,12 @@ begin
     if Length(DefaultBytes) > 0 then Move(DefaultBytes[0], DefaultText[1], Length(DefaultBytes));
     if not GhParseLauncherConfigJson(DefaultText, DefaultCfg, ErrMsg) then
       Exit(False);
+  end
+  else if GEmbeddedConfigJson <> '' then
+  begin
+    if not GhParseLauncherConfigJson(GEmbeddedConfigJson, DefaultCfg, ErrMsg) then
+      Exit(False);
+    HasBundled := True;
   end
   else
   begin
@@ -712,6 +752,23 @@ begin
         ErrMsg := '';
       end;
     end;
+  end;
+
+  // Apply explicit build-time or environment API defaults over placeholder/empty fields
+  if (not IsDefaultFallbackApiUrl(EnvOrCompiledUrl)) and
+     ((not DefaultCfg.HasApiBaseUrl) or (Trim(DefaultCfg.ApiBaseUrl) = '') or
+      IsDefaultFallbackApiUrl(TrimTrailingSlash(DefaultCfg.ApiBaseUrl)) or
+      (Trim(GhGetEnvUtf8('GEKKAHIMA_API_BASE_URL')) <> '') or (GCompiledApiBaseUrl <> '')) then
+  begin
+    DefaultCfg.HasApiBaseUrl := True;
+    DefaultCfg.ApiBaseUrl := EnvOrCompiledUrl;
+  end;
+  if (EnvOrCompiledSecret <> '') and
+     ((not DefaultCfg.HasApiSecret) or (Trim(DefaultCfg.ApiSecret) = '') or
+      (Trim(GhGetEnvUtf8('GEKKAHIMA_API_SECRET')) <> '') or (GCompiledApiSecret <> '')) then
+  begin
+    DefaultCfg.HasApiSecret := True;
+    DefaultCfg.ApiSecret := EnvOrCompiledSecret;
   end;
 
   if not GhFileExists(TargetPath) then
@@ -738,7 +795,31 @@ begin
     Cfg := Merged;
   end
   else
+  begin
     Cfg := UserCfg;
+    // Self-heal stale placeholder api.gekkahima.com / empty secret when build-time or env API defaults are configured
+    UserUpdated := False;
+    if (not IsDefaultFallbackApiUrl(EnvOrCompiledUrl)) and
+       ((not Cfg.HasApiBaseUrl) or (Trim(Cfg.ApiBaseUrl) = '') or
+        IsPlaceholderCatalogUrl(TrimTrailingSlash(Cfg.ApiBaseUrl)) or
+        IsDefaultFallbackApiUrl(TrimTrailingSlash(Cfg.ApiBaseUrl))) then
+    begin
+      Cfg.HasApiBaseUrl := True;
+      Cfg.ApiBaseUrl := EnvOrCompiledUrl;
+      UserUpdated := True;
+    end;
+    if (EnvOrCompiledSecret <> '') and ((not Cfg.HasApiSecret) or (Trim(Cfg.ApiSecret) = '')) then
+    begin
+      Cfg.HasApiSecret := True;
+      Cfg.ApiSecret := EnvOrCompiledSecret;
+      UserUpdated := True;
+    end;
+    if UserUpdated then
+    begin
+      if not GhSaveLauncherConfig(AppDataDir, Cfg, ErrMsg) then
+        Exit(False);
+    end;
+  end;
 
   if Trim(Cfg.Release.Owner) = '' then Cfg.Release.Owner := DEFAULT_RELEASE_OWNER;
   if Trim(Cfg.Release.Repo) = '' then Cfg.Release.Repo := DEFAULT_RELEASE_REPO;

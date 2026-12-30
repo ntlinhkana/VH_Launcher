@@ -20,7 +20,14 @@ function gh_core_init(
   out_err: PPAnsiChar
 ): Int32; cdecl;
 procedure gh_core_shutdown; cdecl;
+procedure gh_core_thread_attach; cdecl;
+procedure gh_core_thread_detach; cdecl;
 procedure gh_core_set_runtime_mode(is_portable: Int32); cdecl;
+procedure gh_core_set_embedded_defaults(
+  embedded_config_json_utf8: PAnsiChar;
+  api_base_url_utf8: PAnsiChar;
+  api_secret_utf8: PAnsiChar
+); cdecl;
 function gh_core_is_portable: Int32; cdecl;
 function gh_core_storage_uses_sqlite: Int32; cdecl;
 
@@ -227,9 +234,39 @@ begin
   end;
 end;
 
+procedure gh_core_thread_attach; cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_thread_attach';{$ENDIF}
+begin
+  {$IFDEF GH_STATIC_CORE}
+  InitThread(1024 * 1024);
+  {$ENDIF}
+end;
+
+procedure gh_core_thread_detach; cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_thread_detach';{$ENDIF}
+begin
+  {$IFDEF GH_STATIC_CORE}
+  DoneThread;
+  {$ENDIF}
+end;
+
 procedure gh_core_set_runtime_mode(is_portable: Int32); cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_set_runtime_mode';{$ENDIF}
 begin
   GhSetRuntimePortableMode(is_portable <> 0);
+end;
+
+procedure gh_core_set_embedded_defaults(
+  embedded_config_json_utf8: PAnsiChar;
+  api_base_url_utf8: PAnsiChar;
+  api_secret_utf8: PAnsiChar
+); cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_set_embedded_defaults';{$ENDIF}
+begin
+  try
+    GhSetEmbeddedDefaults(
+      CStrToUtf8(embedded_config_json_utf8),
+      CStrToUtf8(api_base_url_utf8),
+      CStrToUtf8(api_secret_utf8)
+    );
+  except
+  end;
 end;
 
 function gh_core_is_portable: Int32; cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_is_portable';{$ENDIF}
