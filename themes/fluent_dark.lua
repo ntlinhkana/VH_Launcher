@@ -48,8 +48,8 @@ return {
   layout = {
     window_width = 1280,
     window_height = 800,
-    window_min_width = 1100,
-    window_min_height = 700,
+    window_min_width = 760,
+    window_min_height = 560,
     titlebar_height = 40,
     caption_btn_width = 46,
     poster_width = 640,

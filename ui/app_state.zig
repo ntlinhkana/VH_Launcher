@@ -262,6 +262,9 @@ pub const AppState = struct {
     tilt_y_spring: spring.Spring = spring.Spring.init(0.0),
     detail_scroll: spring.Spring = spring.Spring.init(0.0),
     detail_max_scroll: f32 = 0.0,
+    detail_hero_h: f32 = 420.0,
+    settings_scroll: spring.Spring = spring.Spring.init(0.0),
+    settings_max_scroll: f32 = 0.0,
     refresh_spinner: spring.RefreshSpinner = .{},
     refresh_settle: spring.Spring = spring.Spring.init(1.0),
     toast_spring: spring.Spring = spring.Spring.init(0.0),
@@ -518,6 +521,7 @@ pub const AppState = struct {
         } else {
             self.prev_screen = self.screen;
             self.screen = .settings;
+            self.settings_scroll.snap(0.0);
             self.settings_spring.target = 1.0;
         }
     }
@@ -648,6 +652,9 @@ pub const AppState = struct {
         };
         self.detail_scroll.target = std.math.clamp(self.detail_scroll.target, 0.0, self.detail_max_scroll);
         if (self.detail_scroll.step(dt, scroll_cfg)) active = true;
+
+        self.settings_scroll.target = std.math.clamp(self.settings_scroll.target, 0.0, self.settings_max_scroll);
+        if (self.settings_scroll.step(dt, scroll_cfg)) active = true;
 
         if (self.refresh_spinner.step(dt)) active = true;
 

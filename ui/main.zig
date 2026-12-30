@@ -939,7 +939,18 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                     if (c.gfx) |*g| {
                         _ = g.resize(pw, ph, c.app.dpi_scale * 96.0);
                     }
+                    const prev_hero_h = c.app.detail_hero_h;
                     c.paintNow();
+                    if (c.app.detail_scroll.value > c.app.detail_max_scroll or
+                        c.app.settings_scroll.value > c.app.settings_max_scroll or
+                        @abs(c.app.detail_hero_h - prev_hero_h) > 1.0)
+                    {
+                        c.app.detail_scroll.value = std.math.clamp(c.app.detail_scroll.value, 0.0, c.app.detail_max_scroll);
+                        c.app.detail_scroll.target = std.math.clamp(c.app.detail_scroll.target, 0.0, c.app.detail_max_scroll);
+                        c.app.settings_scroll.value = std.math.clamp(c.app.settings_scroll.value, 0.0, c.app.settings_max_scroll);
+                        c.app.settings_scroll.target = std.math.clamp(c.app.settings_scroll.target, 0.0, c.app.settings_max_scroll);
+                        c.paintNow();
+                    }
                 }
                 return 0;
             }
@@ -1107,6 +1118,13 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                         c.app.detail_scroll.target - @as(f32, @floatFromInt(delta)) * 0.65,
                         0.0,
                         c.app.detail_max_scroll,
+                    );
+                    c.ensureAnimRunning();
+                } else if (c.app.screen == .settings and c.app.settings_max_scroll > 0.0) {
+                    c.app.settings_scroll.target = std.math.clamp(
+                        c.app.settings_scroll.target - @as(f32, @floatFromInt(delta)) * 0.65,
+                        0.0,
+                        c.app.settings_max_scroll,
                     );
                     c.ensureAnimRunning();
                 }
@@ -1391,6 +1409,13 @@ pub fn runApp() !void {
                 _ = ctx.app.tick(1.0 / 60.0);
                 ctx.paintNow();
             }
+            const resize_dims = [_][2]u32{ .{ 780, 580 }, .{ 1440, 900 }, .{ 1280, 800 } };
+            for (resize_dims) |dims| {
+                ctx.app.dip_w = @floatFromInt(dims[0]);
+                ctx.app.dip_h = @floatFromInt(dims[1]);
+                if (ctx.gfx) |*g| _ = g.resize(dims[0], dims[1], 96.0);
+                ctx.paintNow();
+            }
             ctx.app.closeDetailToHome();
             for (0..45) |_| {
                 ctx.drainCoreEvents();
@@ -1403,6 +1428,14 @@ pub fn runApp() !void {
             _ = ctx.app.tick(1.0 / 60.0);
             ctx.paintNow();
         }
+        ctx.app.dip_w = 780.0;
+        ctx.app.dip_h = 580.0;
+        if (ctx.gfx) |*g| _ = g.resize(780, 580, 96.0);
+        ctx.paintNow();
+        ctx.app.dip_w = 1280.0;
+        ctx.app.dip_h = 800.0;
+        if (ctx.gfx) |*g| _ = g.resize(1280, 800, 96.0);
+        ctx.paintNow();
         ctx.app.closeSettings();
         ctx.requestCatalogFetch(true);
         var rframes: usize = 0;

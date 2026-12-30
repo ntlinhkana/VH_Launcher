@@ -596,7 +596,6 @@ extern "C" GH_GFX_API int32_t gh_gfx_resize(GhGfx *g, uint32_t pixel_w, uint32_t
     g->pixel_h = pixel_h;
     g->dpi = dpi;
     if (!bind_swapchain_target(g)) return 0;
-    if (g->dcomp_device) g->dcomp_device->Commit();
     return 1;
 }
 
@@ -1038,7 +1037,7 @@ static IDWriteTextFormat *get_cached_format(
             ellipsis->Release();
         }
     } else {
-        fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+        fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_EMERGENCY_BREAK);
     }
 
     if (g->format_cache_count < GH_FORMAT_CACHE_CAP) {
@@ -1088,6 +1087,8 @@ extern "C" GH_GFX_API GhTextMetrics gh_gfx_measure_text(
 ) {
     GhTextMetrics out = { 0.0f, 0.0f };
     if (!g || !g->dwrite || !utf8 || len == 0) return out;
+    if (max_w < 1.0f) max_w = 1.0f;
+    if (max_h < 1.0f) max_h = 1.0f;
     IDWriteTextFormat *fmt = get_cached_format(g, font_kind, font_size, GH_ALIGN_LEFT, GH_VALIGN_TOP, single_line);
     if (!fmt) return out;
 

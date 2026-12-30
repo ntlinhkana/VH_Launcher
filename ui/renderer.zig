@@ -243,32 +243,41 @@ fn drawAmbientBleed(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32) voi
 
 fn drawEmptyOrLoadingHome(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, h: f32, allow_hits: bool) void {
     const cx = w * 0.5;
-    const cy = h * 0.48;
+    const cy = h * 0.46;
+    const text_w = @max(240.0, @min(620.0, w - 64.0));
     icons.drawBrandCrescent(g, cx, cy - 54.0, 44.0, pal.accent_light);
 
     if (app.catalog_loading) {
+        const title_txt = "Đang kết nối máy chủ GekkaHima...";
+        const title_m = g.measureText(title_txt, .display_semibold, 20.0, text_w, 80.0, false);
+        const title_h = @max(28.0, @ceil(title_m.height) + 4.0);
         g.drawText(
-            "Đang kết nối máy chủ GekkaHima...",
+            title_txt,
             .display_semibold,
             20.0,
-            .{ .x = cx - 260.0, .y = cy - 8.0, .w = 520.0, .h = 30.0 },
+            .{ .x = cx - text_w * 0.5, .y = cy - 8.0, .w = text_w, .h = title_h },
             app.tokens.ink,
             .center,
-            .center,
-            true,
+            .top,
+            false,
         );
+        const sub_txt = "Đang tải danh sách bản Việt hóa...";
+        const sub_y = cy - 4.0 + title_h;
+        const sub_m = g.measureText(sub_txt, .body_regular, 13.0, text_w, 80.0, false);
+        const sub_h = @max(20.0, @ceil(sub_m.height) + 4.0);
         g.drawText(
-            "Đang tải danh sách bản Việt hóa...",
+            sub_txt,
             .body_regular,
             13.0,
-            .{ .x = cx - 260.0, .y = cy + 24.0, .w = 520.0, .h = 22.0 },
+            .{ .x = cx - text_w * 0.5, .y = sub_y, .w = text_w, .h = sub_h },
             app.tokens.ink_3,
             .center,
-            .center,
-            true,
+            .top,
+            false,
         );
 
-        const track_r = d2d.Rect{ .x = cx - 140.0, .y = cy + 62.0, .w = 280.0, .h = 4.0 };
+        const track_w = @min(280.0, text_w);
+        const track_r = d2d.Rect{ .x = cx - track_w * 0.5, .y = sub_y + sub_h + 18.0, .w = track_w, .h = 4.0 };
         g.fillRoundedRect(track_r, 2.0, 0x22FFFFFF);
         const seg_w: f32 = 96.0;
         const sx = track_r.x + (track_r.w + seg_w) * app.shimmer_phase - seg_w;
@@ -281,32 +290,38 @@ fn drawEmptyOrLoadingHome(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette,
         g.fillLinearGrad(.{ .x = sx, .y = track_r.y, .w = seg_w, .h = track_r.h }, 2.0, sx, track_r.y, sx + seg_w, track_r.y, &shim);
         g.popRectClip();
     } else {
+        const title_txt = "Không thể kết nối máy chủ danh mục";
+        const title_m = g.measureText(title_txt, .display_semibold, 20.0, text_w, 80.0, false);
+        const title_h = @max(28.0, @ceil(title_m.height) + 4.0);
         g.drawText(
-            "Không thể kết nối máy chủ danh mục",
+            title_txt,
             .display_semibold,
             20.0,
-            .{ .x = cx - 280.0, .y = cy - 8.0, .w = 560.0, .h = 30.0 },
+            .{ .x = cx - text_w * 0.5, .y = cy - 8.0, .w = text_w, .h = title_h },
             app.tokens.ink,
             .center,
-            .center,
-            true,
+            .top,
+            false,
         );
         const err_txt = if (app.catalog_error.len > 0)
             app.catalog_error.slice()
         else
             "Hãy kiểm tra kết nối mạng hoặc cấu hình API rồi thử lại.";
+        const err_y = cy - 2.0 + title_h;
+        const err_m = g.measureText(err_txt, .body_regular, 13.0, text_w, 220.0, false);
+        const err_h = @max(24.0, @ceil(err_m.height) + 6.0);
         g.drawText(
             err_txt,
             .body_regular,
             13.0,
-            .{ .x = cx - 320.0, .y = cy + 26.0, .w = 640.0, .h = 42.0 },
+            .{ .x = cx - text_w * 0.5, .y = err_y, .w = text_w, .h = err_h },
             app.tokens.ink_2,
             .center,
             .top,
             false,
         );
 
-        const retry_r = d2d.Rect{ .x = cx - 72.0, .y = cy + 80.0, .w = 144.0, .h = 38.0 };
+        const retry_r = d2d.Rect{ .x = cx - 72.0, .y = err_y + err_h + 18.0, .w = 144.0, .h = 38.0 };
         drawButtonAccent(g, app, pal, retry_r, "Thử lại", false, app.hover_kind == .home_retry_catalog);
         if (allow_hits) app.pushHit(.home_retry_catalog, 0, retry_r, true);
     }
@@ -398,13 +413,52 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
     app.pushHit(.caption_close, 0, close_r, false);
 }
 
-fn homePosterMetrics(app: *const state.AppState, w: f32, h: f32) struct { pw: f32, ph: f32, cx: f32, top_y: f32 } {
-    const scale_fit = @min(1.0, @min((w - 180.0) / app.tokens.poster_width, (h - 330.0) / app.tokens.poster_height));
-    const pw = app.tokens.poster_width * @max(0.74, scale_fit);
+const HomeMetrics = struct {
+    pw: f32,
+    ph: f32,
+    cx: f32,
+    top_y: f32,
+    info_w: f32,
+    desc_w: f32,
+    title_sz: f32,
+    title_h: f32,
+    desc_h: f32,
+};
+
+fn homePosterMetrics(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32) HomeMetrics {
+    const info_w = @max(260.0, @min(720.0, w - 96.0));
+    const desc_w = @max(240.0, info_w - 40.0);
+    const title_sz: f32 = if (w < 860.0) 22.0 else 26.0;
+    var title_h: f32 = 34.0;
+    var desc_h: f32 = 42.0;
+    if (app.game_count > 0) {
+        const active = &app.games[app.nearestIndex()];
+        const tm = g.measureText(active.title.slice(), .display_bold, title_sz, info_w, 120.0, false);
+        title_h = @max(30.0, @ceil(tm.height) + 4.0);
+        const dm = g.measureText(active.description.slice(), .body_regular, 13.5, desc_w, 120.0, false);
+        desc_h = @max(22.0, @min(96.0, @ceil(dm.height) + 4.0));
+    }
+    const info_gap: f32 = if (h < 640.0) 18.0 else 24.0;
+    const info_block_h = info_gap + title_h + 6.0 + desc_h + 16.0 + 40.0 + 28.0;
+    const avail_w = @max(260.0, w - 160.0);
+    const avail_h = @max(150.0, h - 56.0 - info_block_h);
+    const scale_fit = @min(1.0, @min(avail_w / app.tokens.poster_width, avail_h / app.tokens.poster_height));
+    const pw = app.tokens.poster_width * @max(0.38, scale_fit);
     const ph = pw * (9.0 / 16.0);
     const cx = w * 0.5;
-    const top_y = @max(64.0, (h - ph - 220.0) * 0.44 + 28.0);
-    return .{ .pw = pw, .ph = ph, .cx = cx, .top_y = top_y };
+    const total_h = ph + info_block_h;
+    const top_y = @max(52.0, 40.0 + (h - 40.0 - total_h) * 0.46);
+    return .{
+        .pw = pw,
+        .ph = ph,
+        .cx = cx,
+        .top_y = top_y,
+        .info_w = info_w,
+        .desc_w = desc_w,
+        .title_sz = title_sz,
+        .title_h = title_h,
+        .desc_h = desc_h,
+    };
 }
 
 fn drawHomeStage(
@@ -419,7 +473,7 @@ fn drawHomeStage(
     const n = app.game_count;
     if (n == 0) return;
     const nearest = app.nearestIndex();
-    const m = homePosterMetrics(app, w, h);
+    const m = homePosterMetrics(g, app, w, h);
     const home_fade = 1.0 - spring.smoothstep(0.0, 0.52, detail_t);
 
     var order: [state.MAX_GAMES]usize = undefined;
@@ -562,35 +616,36 @@ fn drawHomeStage(
     const info_alpha = home_fade * settle_fade * spring.lerp(0.84, 1.0, ref_t);
     if (info_alpha > 0.02) {
         const shift_y = (1.0 - settle_fade) * 8.0 + (1.0 - ref_t) * 6.0 + detail_t * 22.0;
-        const info_y = m.top_y + m.ph + 28.0 + shift_y;
-        const info_w = @min(720.0, w - 120.0);
-        const info_x = (w - info_w) * 0.5;
+        const info_gap: f32 = if (h < 640.0) 18.0 else 24.0;
+        const info_y = m.top_y + m.ph + info_gap + shift_y;
+        const info_x = (w - m.info_w) * 0.5;
 
         g.pushOpacity(info_alpha);
 
         g.drawText(
             active.title.slice(),
             .display_bold,
-            26.0,
-            .{ .x = info_x, .y = info_y, .w = info_w, .h = 38.0 },
+            m.title_sz,
+            .{ .x = info_x, .y = info_y, .w = m.info_w, .h = m.title_h },
             app.tokens.ink,
             .center,
-            .center,
-            true,
+            .top,
+            false,
         );
 
+        const desc_y = info_y + m.title_h + 6.0;
         g.drawText(
             active.description.slice(),
             .body_regular,
             13.5,
-            .{ .x = info_x + 30.0, .y = info_y + 44.0, .w = info_w - 60.0, .h = 44.0 },
+            .{ .x = (w - m.desc_w) * 0.5, .y = desc_y, .w = m.desc_w, .h = m.desc_h },
             app.tokens.ink_2,
             .center,
             .top,
             false,
         );
 
-        const btn_y = info_y + 102.0;
+        const btn_y = desc_y + m.desc_h + 16.0;
         const btn_h: f32 = 40.0;
         const is_soon = active.release_state == .coming_soon;
         const is_installed = active.is_installed;
@@ -659,14 +714,14 @@ fn drawChevronButton(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, is_le
 
 fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detail_t: f32) void {
     if (app.game_count == 0) return;
-    const m = homePosterMetrics(app, w, h);
+    const m = homePosterMetrics(g, app, w, h);
     const nearest = app.nearestIndex();
     const game = &app.games[nearest];
     const scroll_y = app.detail_scroll.value;
 
     const sx = m.cx - m.pw * 0.5;
     const sy = m.top_y;
-    const hero_h = app.tokens.detail_hero_height;
+    const hero_h = @max(app.tokens.detail_hero_height, app.detail_hero_h);
 
     const r = d2d.Rect{
         .x = spring.lerp(sx, 0.0, detail_t),
@@ -757,15 +812,14 @@ fn drawDetailView(
     const has_err = app.hasErrorForGame(gid);
     const scroll_y = app.detail_scroll.value;
     const shift_y = (1.0 - ui_alpha) * 14.0;
-    const hero_h = app.tokens.detail_hero_height;
-    const pad_x = @max(36.0, (w - 1120.0) * 0.5);
-    const content_w = w - pad_x * 2.0;
+    const pad_x = @max(28.0, (w - 1120.0) * 0.5);
+    const content_w = @max(260.0, w - pad_x * 2.0);
     const can_hit = allow_hits and app.screen == .detail and detail_t > 0.7;
 
     g.pushOpacity(ui_alpha);
 
     const hero_y = -scroll_y;
-    const foot_y = hero_y + 132.0 + shift_y;
+    var flow_y = hero_y + 106.0 + shift_y;
 
     const ver_disp = if (game.vietnamese_version.len > 0) game.vietnamese_version.slice() else "0.0.0";
     var meta_buf: [160]u8 = undefined;
@@ -773,19 +827,39 @@ fn drawDetailView(
         ver_disp,
         game.engine_profile.slice(),
     }) catch ver_disp;
-    const meta_m = g.measureText(meta_txt, .body_semibold, 13.0, 460.0, 24.0, true);
-    g.drawText(meta_txt, .body_semibold, 13.0, .{ .x = pad_x, .y = foot_y, .w = meta_m.width + 10.0, .h = 24.0 }, pal.accent_light, .left, .center, true);
-    drawStatusPill(g, app, game.release_state, pad_x + meta_m.width + 18.0, foot_y, false, 1.0);
+    const meta_m = g.measureText(meta_txt, .body_semibold, 13.0, @max(120.0, content_w - 130.0), 24.0, true);
+    const meta_w = @min(meta_m.width + 10.0, content_w);
+    g.drawText(meta_txt, .body_semibold, 13.0, .{ .x = pad_x, .y = flow_y, .w = meta_w, .h = 24.0 }, pal.accent_light, .left, .center, true);
+    if (meta_w + 110.0 <= content_w) {
+        drawStatusPill(g, app, game.release_state, pad_x + meta_w + 8.0, flow_y, false, 1.0);
+        flow_y += 30.0;
+    } else {
+        drawStatusPill(g, app, game.release_state, pad_x, flow_y + 28.0, false, 1.0);
+        flow_y += 58.0;
+    }
 
-    g.drawText(game.title.slice(), .display_bold, 30.0, .{ .x = pad_x, .y = foot_y + 30.0, .w = content_w, .h = 42.0 }, app.tokens.ink, .left, .center, true);
+    const title_sz: f32 = if (w < 860.0) 24.0 else 30.0;
+    const title_m = g.measureText(game.title.slice(), .display_bold, title_sz, content_w, 240.0, false);
+    const title_h = @max(34.0, @ceil(title_m.height) + 4.0);
+    g.drawText(game.title.slice(), .display_bold, title_sz, .{ .x = pad_x, .y = flow_y, .w = content_w, .h = title_h }, app.tokens.ink, .left, .top, false);
+    flow_y += title_h + 6.0;
 
     const sub_line = if (game.credits.len > 0) game.credits.slice() else game.slug.slice();
-    g.drawText(sub_line, .body_medium, 13.5, .{ .x = pad_x, .y = foot_y + 72.0, .w = content_w, .h = 22.0 }, app.tokens.ink_2, .left, .center, true);
-    g.drawText(game.description.slice(), .body_regular, 13.5, .{ .x = pad_x, .y = foot_y + 100.0, .w = @min(700.0, content_w), .h = 44.0 }, app.tokens.ink_2, .left, .top, false);
+    const sub_m = g.measureText(sub_line, .body_medium, 13.5, content_w, 300.0, false);
+    const sub_h = @max(20.0, @ceil(sub_m.height) + 2.0);
+    g.drawText(sub_line, .body_medium, 13.5, .{ .x = pad_x, .y = flow_y, .w = content_w, .h = sub_h }, app.tokens.ink_2, .left, .top, false);
+    flow_y += sub_h + 8.0;
 
-    const bar_y = foot_y + 156.0;
+    const hero_desc_w = @min(760.0, content_w);
+    const hero_desc_m = g.measureText(game.description.slice(), .body_regular, 13.5, hero_desc_w, 400.0, false);
+    const hero_desc_h = @max(22.0, @ceil(hero_desc_m.height) + 4.0);
+    g.drawText(game.description.slice(), .body_regular, 13.5, .{ .x = pad_x, .y = flow_y, .w = hero_desc_w, .h = hero_desc_h }, app.tokens.ink_2, .left, .top, false);
+    flow_y += hero_desc_h + 16.0;
+
+    var bar_y = flow_y;
     const btn_h: f32 = 38.0;
     var cur_x = pad_x;
+    const max_x = pad_x + content_w;
     const is_soon = game.release_state == .coming_soon;
 
     if (is_soon) {
@@ -803,12 +877,20 @@ fn drawDetailView(
         cur_x += play_r.w + 10.0;
 
         if (game.steam_id.len > 0) {
+            if (cur_x + 152.0 > max_x and cur_x > pad_x) {
+                cur_x = pad_x;
+                bar_y += btn_h + 10.0;
+            }
             const st_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = 152.0, .h = btn_h };
             drawButtonGlassWithSteam(g, app, st_r, "Mở qua Steam", app.hover_kind == .detail_steam_btn);
             if (can_hit) app.pushHit(.detail_steam_btn, idx, st_r, true);
             cur_x += st_r.w + 10.0;
         }
 
+        if (cur_x + 112.0 > max_x and cur_x > pad_x) {
+            cur_x = pad_x;
+            bar_y += btn_h + 10.0;
+        }
         const un_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = 112.0, .h = btn_h };
         drawButtonSubtle(g, app, un_r, "Gỡ cài đặt", app.hover_kind == .detail_uninstall_btn);
         if (can_hit) app.pushHit(.detail_uninstall_btn, idx, un_r, true);
@@ -816,12 +898,18 @@ fn drawDetailView(
     } else {
         var cta_buf: [96]u8 = undefined;
         const label = std.fmt.bufPrint(&cta_buf, "Cài bản Việt hóa {s}", .{ver_disp}) catch "Cài bản Việt hóa";
-        const cta_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = 212.0, .h = btn_h };
+        const cta_m = g.measureText(label, .body_semibold, 13.5, content_w, btn_h, true);
+        const cta_w = @min(content_w, @max(196.0, @ceil(cta_m.width) + 38.0));
+        const cta_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = cta_w, .h = btn_h };
         drawButtonAccent(g, app, pal, cta_r, label, false, app.hover_kind == .detail_primary_cta);
         if (can_hit) app.pushHit(.detail_primary_cta, idx, cta_r, true);
         cur_x += cta_r.w + 10.0;
 
         if (game.steam_id.len > 0) {
+            if (cur_x + 148.0 > max_x and cur_x > pad_x) {
+                cur_x = pad_x;
+                bar_y += btn_h + 10.0;
+            }
             const st_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = 148.0, .h = btn_h };
             drawButtonGlassWithSteam(g, app, st_r, "Mở qua Steam", app.hover_kind == .detail_steam_btn);
             if (can_hit) app.pushHit(.detail_steam_btn, idx, st_r, true);
@@ -830,8 +918,13 @@ fn drawDetailView(
     }
 
     if (!is_soon) {
-        const avail_w = @max(220.0, pad_x + content_w - cur_x);
-        const path_w = @min(430.0, avail_w);
+        const rem_w = max_x - cur_x;
+        const wrap_path = rem_w < 250.0 and cur_x > pad_x;
+        if (wrap_path) {
+            cur_x = pad_x;
+            bar_y += btn_h + 10.0;
+        }
+        const path_w = if (wrap_path) @min(560.0, content_w) else @min(440.0, @max(180.0, max_x - cur_x));
         const path_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = path_w, .h = btn_h };
         const path_hover = app.hover_kind == .detail_exe_picker;
         g.fillRoundedRect(path_r, 8.0, if (path_hover) 0xD821242E else 0xB014171F);
@@ -850,7 +943,7 @@ fn drawDetailView(
             display_exe,
             .mono,
             11.5,
-            .{ .x = path_r.x + 34.0, .y = path_r.y, .w = path_r.w - 80.0, .h = path_r.h },
+            .{ .x = path_r.x + 34.0, .y = path_r.y, .w = @max(60.0, path_r.w - 82.0), .h = path_r.h },
             if (exe_txt.len > 0) app.tokens.ink_2 else app.tokens.ink_3,
             .left,
             .center,
@@ -869,7 +962,7 @@ fn drawDetailView(
         if (can_hit and !is_busy) app.pushHit(.detail_exe_picker, idx, path_r, true);
     }
 
-    var body_top_y = hero_y + hero_h + 12.0 + shift_y * 1.2;
+    var after_bar_y = bar_y + btn_h + 18.0;
 
     if (is_busy) {
         const prog_y = bar_y + btn_h + 16.0;
@@ -881,7 +974,7 @@ fn drawDetailView(
             (std.fmt.bufPrint(&head_buf, "{s} ({d} / {d} tệp)", .{ base_stage, app.op_files_done, app.op_files_total }) catch base_stage)
         else
             base_stage;
-        g.drawText(head_txt, .body_medium, 12.5, .{ .x = pad_x, .y = prog_y, .w = prog_w - 130.0, .h = 22.0 }, app.tokens.ink, .left, .center, true);
+        g.drawText(head_txt, .body_medium, 12.5, .{ .x = pad_x, .y = prog_y, .w = @max(120.0, prog_w - 130.0), .h = 22.0 }, app.tokens.ink, .left, .center, true);
 
         var pct_buf: [16]u8 = undefined;
         const pct_txt = std.fmt.bufPrint(&pct_buf, "{d}%", .{pct_clamped}) catch "0%";
@@ -928,28 +1021,35 @@ fn drawDetailView(
             app.op_current_file.slice()
         else
             "Đang kiểm tra tính toàn vẹn và xử lý an toàn...";
-        g.drawText(sub_txt, .mono, 11.0, .{ .x = pad_x, .y = prog_y + 39.0, .w = prog_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-        body_top_y = @max(body_top_y, prog_y + 70.0);
+        const sub_m2 = g.measureText(sub_txt, .mono, 11.0, prog_w, 120.0, false);
+        const sub_h2 = @max(18.0, @ceil(sub_m2.height) + 4.0);
+        g.drawText(sub_txt, .mono, 11.0, .{ .x = pad_x, .y = prog_y + 39.0, .w = prog_w, .h = sub_h2 }, app.tokens.ink_3, .left, .top, false);
+        after_bar_y = prog_y + 46.0 + sub_h2;
     } else if (has_err) {
         const alert_y = bar_y + btn_h + 16.0;
-        const alert_r = d2d.Rect{ .x = pad_x, .y = alert_y, .w = @min(760.0, content_w), .h = 54.0 };
+        const alert_w = @min(760.0, content_w);
+        const err_m = g.measureText(app.op_error_msg.slice(), .body_medium, 12.5, @max(120.0, alert_w - 56.0), 400.0, false);
+        const alert_h = @max(50.0, @ceil(err_m.height) + 22.0);
+        const alert_r = d2d.Rect{ .x = pad_x, .y = alert_y, .w = alert_w, .h = alert_h };
         g.fillRoundedRect(alert_r, 8.0, app.tokens.danger_bg);
         g.drawRoundedRect(alert_r, 8.0, app.tokens.danger_border, 1.0);
-        icons.drawShieldAlert(g, alert_r.x + 22.0, alert_r.y + 27.0, 17.0, 0xFFFF8F85);
+        icons.drawShieldAlert(g, alert_r.x + 22.0, alert_r.y + alert_h * 0.5, 17.0, 0xFFFF8F85);
         g.drawText(
             app.op_error_msg.slice(),
             .body_medium,
             12.5,
-            .{ .x = alert_r.x + 42.0, .y = alert_r.y + 6.0, .w = alert_r.w - 56.0, .h = 42.0 },
+            .{ .x = alert_r.x + 42.0, .y = alert_r.y + 10.0, .w = @max(120.0, alert_r.w - 56.0), .h = alert_h - 18.0 },
             0xFFFFDFDC,
             .left,
-            .center,
+            .top,
             false,
         );
-        body_top_y = @max(body_top_y, alert_y + 68.0);
+        after_bar_y = alert_y + alert_h + 16.0;
     }
 
-    const pivot_y = body_top_y;
+    const dyn_hero_h = @max(app.tokens.detail_hero_height, (after_bar_y - hero_y) + 12.0);
+    app.detail_hero_h = dyn_hero_h;
+    const pivot_y = @max(hero_y + dyn_hero_h + 8.0 + shift_y * 1.2, after_bar_y + 6.0);
     g.drawLine(pad_x, pivot_y + 38.0, pad_x + content_w, pivot_y + 38.0, app.tokens.rule, 1.0);
 
     var hist_count: usize = 0;
@@ -969,19 +1069,19 @@ fn drawDetailView(
         .{ .tab = .history, .hit = .pivot_history, .label = t2_lbl, .w = 92.0 },
     };
 
-    var tx = pad_x;
+    var rel_tx: f32 = 0.0;
     for (tabs) |tb| {
-        const tr = d2d.Rect{ .x = tx, .y = pivot_y, .w = tb.w, .h = 38.0 };
+        const tr = d2d.Rect{ .x = pad_x + rel_tx, .y = pivot_y, .w = tb.w, .h = 38.0 };
         const is_sel = app.pivot_tab == tb.tab;
         const is_hov = app.hover_kind == tb.hit;
         if (is_sel) {
             if (!app.pivot_initialized) {
-                app.pivot_x_spring.snap(tr.x);
-                app.pivot_w_spring.snap(tr.w);
+                app.pivot_x_spring.snap(rel_tx);
+                app.pivot_w_spring.snap(tb.w);
                 app.pivot_initialized = true;
             } else {
-                app.pivot_x_spring.target = tr.x;
-                app.pivot_w_spring.target = tr.w;
+                app.pivot_x_spring.target = rel_tx;
+                app.pivot_w_spring.target = tb.w;
             }
         }
         g.drawText(
@@ -995,11 +1095,11 @@ fn drawDetailView(
             true,
         );
         if (can_hit) app.pushHit(tb.hit, 0, tr, true);
-        tx += tb.w + 22.0;
+        rel_tx += tb.w + 22.0;
     }
 
     g.fillRoundedRect(
-        .{ .x = app.pivot_x_spring.value, .y = pivot_y + 36.0, .w = app.pivot_w_spring.value - 12.0, .h = 2.5 },
+        .{ .x = pad_x + app.pivot_x_spring.value, .y = pivot_y + 36.0, .w = app.pivot_w_spring.value - 12.0, .h = 2.5 },
         1.25,
         pal.accent_light,
     );
@@ -1009,22 +1109,31 @@ fn drawDetailView(
 
     switch (app.pivot_tab) {
         .overview => {
-            const left_w = content_w * 0.52;
-            const right_x = pad_x + left_w + 48.0;
-            const right_w = content_w - left_w - 48.0;
+            const two_col = content_w >= 820.0;
+            const col_gap: f32 = 40.0;
+            const left_w = if (two_col) content_w * 0.48 else content_w;
+            const tech_x = if (two_col) pad_x + left_w + col_gap else pad_x;
+            const tech_w = if (two_col) content_w - left_w - col_gap else content_w;
 
             g.drawText("GIỚI THIỆU & GHI CHÚ BẢN DỊCH", .body_semibold, 11.0, .{ .x = pad_x, .y = content_y, .w = left_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-            g.drawText(game.description.slice(), .body_regular, 13.5, .{ .x = pad_x, .y = content_y + 26.0, .w = left_w, .h = 84.0 }, app.tokens.ink_2, .left, .top, false);
+            const ov_desc_y = content_y + 26.0;
+            const ov_desc_m = g.measureText(game.description.slice(), .body_regular, 13.5, left_w, 1600.0, false);
+            const ov_desc_h = @max(24.0, @ceil(ov_desc_m.height) + 6.0);
+            g.drawText(game.description.slice(), .body_regular, 13.5, .{ .x = pad_x, .y = ov_desc_y, .w = left_w, .h = ov_desc_h }, app.tokens.ink_2, .left, .top, false);
 
             const note_txt = if (game.note.len > 0)
                 game.note.slice()
             else
                 "Tự động kiểm tra tính toàn vẹn và sao lưu tệp gốc để khôi phục an toàn.";
-            const note_y = content_y + 114.0;
-            g.fillRoundedRect(.{ .x = pad_x, .y = note_y, .w = 3.0, .h = 44.0 }, 1.5, pal.accent_light);
-            g.drawText(note_txt, .body_regular, 13.0, .{ .x = pad_x + 14.0, .y = note_y, .w = left_w - 14.0, .h = 48.0 }, app.tokens.ink_3, .left, .top, false);
+            const note_y = ov_desc_y + ov_desc_h + 18.0;
+            const note_m = g.measureText(note_txt, .body_regular, 13.0, @max(120.0, left_w - 16.0), 1600.0, false);
+            const note_h = @max(26.0, @ceil(note_m.height) + 6.0);
+            g.fillRoundedRect(.{ .x = pad_x, .y = note_y + 2.0, .w = 3.0, .h = note_h - 4.0 }, 1.5, pal.accent_light);
+            g.drawText(note_txt, .body_regular, 13.0, .{ .x = pad_x + 14.0, .y = note_y, .w = @max(120.0, left_w - 14.0), .h = note_h }, app.tokens.ink_3, .left, .top, false);
+            const left_end_y = note_y + note_h + 24.0;
 
-            g.drawText("THÔNG TIN KỸ THUẬT", .body_semibold, 11.0, .{ .x = right_x, .y = content_y, .w = right_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+            const tech_top_y = if (two_col) content_y else left_end_y + 8.0;
+            g.drawText("THÔNG TIN KỸ THUẬT", .body_semibold, 11.0, .{ .x = tech_x, .y = tech_top_y, .w = tech_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
             const kv_rows = [_]struct { k: []const u8, v: []const u8, mono: bool }{
                 .{ .k = "Phiên bản Việt hóa", .v = ver_disp, .mono = false },
                 .{ .k = "Thực hiện", .v = if (game.credits.len > 0) game.credits.slice() else "GekkaHima Team", .mono = false },
@@ -1032,23 +1141,45 @@ fn drawDetailView(
                 .{ .k = "Steam AppID", .v = if (game.steam_id.len > 0) game.steam_id.slice() else "Không áp dụng", .mono = game.steam_id.len > 0 },
                 .{ .k = "Bản sao lưu gốc", .v = if (game.backup_dir.len > 0) game.backup_dir.slice() else "Chưa tạo bản sao lưu", .mono = game.backup_dir.len > 0 },
             };
-            var ry = content_y + 24.0;
+            const key_w = @min(140.0, tech_w * 0.36);
+            const val_x = tech_x + key_w + 16.0;
+            const val_w = @max(120.0, tech_w - key_w - 16.0);
+            var ry = tech_top_y + 24.0;
             for (kv_rows) |kv| {
-                g.drawText(kv.k, .body_regular, 12.5, .{ .x = right_x, .y = ry, .w = 138.0, .h = 34.0 }, app.tokens.ink_3, .left, .center, true);
+                const val_font: d2d.FontKind = if (kv.mono) .mono else .body_medium;
+                const val_sz: f32 = if (kv.mono) 11.5 else 12.5;
+                const key_m = g.measureText(kv.k, .body_regular, 12.5, key_w, 120.0, false);
+                const val_m = g.measureText(kv.v, val_font, val_sz, val_w, 1200.0, false);
+                const content_h = @max(@ceil(key_m.height), @ceil(val_m.height));
+                const row_h = @max(36.0, content_h + 18.0);
+                const multi_val = val_m.height > 24.0;
+                const row_pad_y: f32 = if (multi_val) 9.0 else @max(8.0, (row_h - @ceil(val_m.height)) * 0.5);
+                const key_pad_y: f32 = if (multi_val) 9.0 else @max(8.0, (row_h - @ceil(key_m.height)) * 0.5);
+
+                g.drawText(
+                    kv.k,
+                    .body_regular,
+                    12.5,
+                    .{ .x = tech_x, .y = ry + key_pad_y, .w = key_w, .h = row_h - key_pad_y },
+                    app.tokens.ink_3,
+                    .left,
+                    .top,
+                    false,
+                );
                 g.drawText(
                     kv.v,
-                    if (kv.mono) .mono else .body_medium,
-                    if (kv.mono) 11.5 else 12.5,
-                    .{ .x = right_x + 144.0, .y = ry, .w = right_w - 144.0, .h = 34.0 },
+                    val_font,
+                    val_sz,
+                    .{ .x = val_x, .y = ry + row_pad_y, .w = val_w, .h = row_h - row_pad_y },
                     app.tokens.ink,
-                    .right,
-                    .center,
-                    true,
+                    if (multi_val) .left else .right,
+                    .top,
+                    false,
                 );
-                g.drawLine(right_x, ry + 34.0, right_x + right_w, ry + 34.0, app.tokens.rule, 1.0);
-                ry += 35.0;
+                g.drawLine(tech_x, ry + row_h, tech_x + tech_w, ry + row_h, app.tokens.rule, 1.0);
+                ry += row_h + 1.0;
             }
-            bottom_y = @max(note_y + 72.0, ry + 36.0);
+            bottom_y = @max(left_end_y, ry + 32.0);
         },
         .versions => {
             if (game.version_count == 0) {
@@ -1056,10 +1187,10 @@ fn drawDetailView(
                     if (game.versions_loading) "Đang tải danh sách phiên bản..." else "Chưa có phiên bản phát hành công khai cho tựa game này.",
                     .body_regular,
                     13.5,
-                    .{ .x = pad_x, .y = content_y + 8.0, .w = content_w, .h = 36.0 },
+                    .{ .x = pad_x, .y = content_y + 8.0, .w = content_w, .h = 56.0 },
                     app.tokens.ink_3,
                     .left,
-                    .center,
+                    .top,
                     false,
                 );
                 bottom_y = content_y + 80.0;
@@ -1069,14 +1200,33 @@ fn drawDetailView(
                     const ver = &game.versions[vi];
                     var vt_buf: [96]u8 = undefined;
                     const vt = std.fmt.bufPrint(&vt_buf, "Phiên bản {s}", .{ver.version.slice()}) catch ver.version.slice();
-                    g.drawText(vt, .body_semibold, 14.0, .{ .x = pad_x, .y = ry, .w = 320.0, .h = 22.0 }, app.tokens.ink, .left, .center, true);
                     var date_buf: [64]u8 = undefined;
                     const pub_txt = formatTimestampLocal(ver.published_at.slice(), "Chưa có ngày", &date_buf);
-                    g.drawText(pub_txt, .body_medium, 12.0, .{ .x = pad_x + content_w - 220.0, .y = ry, .w = 220.0, .h = 22.0 }, app.tokens.ink_3, .right, .center, true);
+                    const date_m = g.measureText(pub_txt, .body_medium, 12.0, 240.0, 24.0, true);
+                    const date_w = @min(220.0, @ceil(date_m.width) + 12.0);
+                    var header_end_y = ry;
+                    if (content_w >= date_w + 180.0) {
+                        const vt_w = content_w - date_w - 12.0;
+                        const vt_m = g.measureText(vt, .body_semibold, 14.0, vt_w, 120.0, false);
+                        const vt_h = @max(22.0, @ceil(vt_m.height) + 2.0);
+                        g.drawText(vt, .body_semibold, 14.0, .{ .x = pad_x, .y = ry, .w = vt_w, .h = vt_h }, app.tokens.ink, .left, .top, false);
+                        g.drawText(pub_txt, .body_medium, 12.0, .{ .x = pad_x + content_w - date_w, .y = ry + 1.0, .w = date_w, .h = 22.0 }, app.tokens.ink_3, .right, .top, true);
+                        header_end_y = ry + vt_h;
+                    } else {
+                        const vt_m = g.measureText(vt, .body_semibold, 14.0, content_w, 120.0, false);
+                        const vt_h = @max(22.0, @ceil(vt_m.height) + 2.0);
+                        g.drawText(vt, .body_semibold, 14.0, .{ .x = pad_x, .y = ry, .w = content_w, .h = vt_h }, app.tokens.ink, .left, .top, false);
+                        g.drawText(pub_txt, .body_medium, 12.0, .{ .x = pad_x, .y = ry + vt_h + 2.0, .w = content_w, .h = 20.0 }, app.tokens.ink_3, .left, .top, false);
+                        header_end_y = ry + vt_h + 22.0;
+                    }
                     const clog = if (ver.changelog.len > 0) ver.changelog.slice() else "Cập nhật gói tài nguyên Việt hóa.";
-                    g.drawText(clog, .body_regular, 13.0, .{ .x = pad_x, .y = ry + 26.0, .w = content_w, .h = 44.0 }, app.tokens.ink_2, .left, .top, false);
-                    g.drawLine(pad_x, ry + 76.0, pad_x + content_w, ry + 76.0, app.tokens.rule, 1.0);
-                    ry += 90.0;
+                    const clog_y = header_end_y + 6.0;
+                    const clog_m = g.measureText(clog, .body_regular, 13.0, content_w, 2000.0, false);
+                    const clog_h = @max(22.0, @ceil(clog_m.height) + 6.0);
+                    g.drawText(clog, .body_regular, 13.0, .{ .x = pad_x, .y = clog_y, .w = content_w, .h = clog_h }, app.tokens.ink_2, .left, .top, false);
+                    const line_y = clog_y + clog_h + 12.0;
+                    g.drawLine(pad_x, line_y, pad_x + content_w, line_y, app.tokens.rule, 1.0);
+                    ry = line_y + 14.0;
                 }
                 bottom_y = ry + 28.0;
             }
@@ -1087,10 +1237,10 @@ fn drawDetailView(
                     "Chưa có lịch sử cài đặt hoặc khôi phục nào.",
                     .body_regular,
                     13.5,
-                    .{ .x = pad_x, .y = content_y + 8.0, .w = content_w, .h = 36.0 },
+                    .{ .x = pad_x, .y = content_y + 8.0, .w = content_w, .h = 56.0 },
                     app.tokens.ink_3,
                     .left,
-                    .center,
+                    .top,
                     false,
                 );
                 bottom_y = content_y + 80.0;
@@ -1101,23 +1251,45 @@ fn drawDetailView(
                     if (!std.mem.eql(u8, item.game_id.slice(), gid)) continue;
                     var hb_buf: [96]u8 = undefined;
                     const ht = std.fmt.bufPrint(&hb_buf, "Bản {s}", .{item.installed_version.slice()}) catch item.installed_version.slice();
-                    g.drawText(ht, .body_semibold, 14.0, .{ .x = pad_x, .y = ry, .w = 240.0, .h = 22.0 }, app.tokens.ink, .left, .center, true);
+                    const status_lbl = state.historyStatusLabel(item.status);
+                    const status_m = g.measureText(status_lbl, .body_semibold, 12.0, 180.0, 22.0, true);
+                    const status_w = @ceil(status_m.width) + 22.0;
+                    const ht_w = @max(120.0, content_w - status_w - 12.0);
+                    const ht_m = g.measureText(ht, .body_semibold, 14.0, ht_w, 80.0, false);
+                    const ht_h = @max(22.0, @ceil(ht_m.height) + 2.0);
+                    g.drawText(ht, .body_semibold, 14.0, .{ .x = pad_x, .y = ry, .w = ht_w, .h = ht_h }, app.tokens.ink, .left, .top, false);
 
                     const dot_col: u32 = switch (item.status) {
                         .success => app.tokens.status_release,
                         .restored => pal.accent_light,
                         .failed => 0xFFFF857A,
                     };
-                    g.fillCircle(pad_x + content_w - 110.0, ry + 11.0, 3.5, dot_col);
-                    g.drawText(state.historyStatusLabel(item.status), .body_semibold, 12.0, .{ .x = pad_x + content_w - 102.0, .y = ry, .w = 102.0, .h = 22.0 }, dot_col, .left, .center, true);
+                    const status_x = pad_x + content_w - status_w;
+                    g.fillCircle(status_x + 5.0, ry + 11.0, 3.5, dot_col);
+                    g.drawText(status_lbl, .body_semibold, 12.0, .{ .x = status_x + 14.0, .y = ry, .w = status_w - 14.0, .h = 22.0 }, dot_col, .left, .center, true);
 
+                    var y_cur = ry + ht_h + 2.0;
                     var hist_date_buf: [64]u8 = undefined;
                     const hist_time_txt = formatTimestampLocal(item.installed_at.slice(), "", &hist_date_buf);
-                    g.drawText(hist_time_txt, .body_regular, 12.0, .{ .x = pad_x, .y = ry + 22.0, .w = 280.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-                    g.drawText(item.message.slice(), .body_regular, 13.0, .{ .x = pad_x, .y = ry + 42.0, .w = content_w, .h = 22.0 }, app.tokens.ink_2, .left, .center, true);
-                    g.drawText(item.backup_dir.slice(), .mono, 11.0, .{ .x = pad_x, .y = ry + 64.0, .w = content_w, .h = 18.0 }, app.tokens.ink_4, .left, .center, true);
-                    g.drawLine(pad_x, ry + 88.0, pad_x + content_w, ry + 88.0, app.tokens.rule, 1.0);
-                    ry += 102.0;
+                    if (hist_time_txt.len > 0) {
+                        g.drawText(hist_time_txt, .body_regular, 12.0, .{ .x = pad_x, .y = y_cur, .w = content_w, .h = 20.0 }, app.tokens.ink_3, .left, .top, false);
+                        y_cur += 22.0;
+                    }
+                    if (item.message.len > 0) {
+                        const msg_m = g.measureText(item.message.slice(), .body_regular, 13.0, content_w, 600.0, false);
+                        const msg_h = @max(20.0, @ceil(msg_m.height) + 4.0);
+                        g.drawText(item.message.slice(), .body_regular, 13.0, .{ .x = pad_x, .y = y_cur, .w = content_w, .h = msg_h }, app.tokens.ink_2, .left, .top, false);
+                        y_cur += msg_h + 4.0;
+                    }
+                    if (item.backup_dir.len > 0) {
+                        const bkp_m = g.measureText(item.backup_dir.slice(), .mono, 11.0, content_w, 600.0, false);
+                        const bkp_h = @max(18.0, @ceil(bkp_m.height) + 4.0);
+                        g.drawText(item.backup_dir.slice(), .mono, 11.0, .{ .x = pad_x, .y = y_cur, .w = content_w, .h = bkp_h }, app.tokens.ink_4, .left, .top, false);
+                        y_cur += bkp_h + 4.0;
+                    }
+                    const line_y = y_cur + 8.0;
+                    g.drawLine(pad_x, line_y, pad_x + content_w, line_y, app.tokens.rule, 1.0);
+                    ry = line_y + 14.0;
                 }
                 bottom_y = ry + 28.0;
             }
@@ -1126,11 +1298,17 @@ fn drawDetailView(
 
     const total_content_h = bottom_y + scroll_y;
     app.detail_max_scroll = @max(0.0, total_content_h - h + 24.0);
+    if (app.detail_scroll.target > app.detail_max_scroll) {
+        app.detail_scroll.target = app.detail_max_scroll;
+    }
+    if (app.detail_scroll.value > app.detail_max_scroll) {
+        app.detail_scroll.value = app.detail_max_scroll;
+    }
     if (app.detail_max_scroll > 4.0) {
         const track_top: f32 = 48.0;
-        const track_h = h - 60.0;
+        const track_h = @max(40.0, h - 60.0);
         const thumb_h = @max(36.0, track_h * (h / total_content_h));
-        const frac = scroll_y / app.detail_max_scroll;
+        const frac = std.math.clamp(app.detail_scroll.value / app.detail_max_scroll, 0.0, 1.0);
         const thumb_y = track_top + (track_h - thumb_h) * frac;
         g.fillRoundedRect(.{ .x = w - 8.0, .y = thumb_y, .w = 4.0, .h = thumb_h }, 2.0, 0x48FFFFFF);
     }
@@ -1142,6 +1320,15 @@ fn drawDetailView(
     g.popOpacity();
 }
 
+fn measureSettingsRowHeight(g: *d2d.Gfx, title: []const u8, sub: []const u8, text_w: f32) struct { title_h: f32, sub_h: f32, row_h: f32 } {
+    const tm = g.measureText(title, .body_semibold, 14.0, text_w, 80.0, false);
+    const sm = g.measureText(sub, .body_regular, 12.0, text_w, 240.0, false);
+    const title_h = @max(20.0, @ceil(tm.height) + 2.0);
+    const sub_h = @max(18.0, @ceil(sm.height) + 2.0);
+    const row_h = @max(58.0, 8.0 + title_h + 4.0 + sub_h + 10.0);
+    return .{ .title_h = title_h, .sub_h = sub_h, .row_h = row_h };
+}
+
 fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, h: f32, settings_t: f32) void {
     const enter_alpha = spring.smoothstep(0.30, 0.94, settings_t);
     if (enter_alpha <= 0.01) return;
@@ -1150,7 +1337,10 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     const scale = spring.lerp(0.975, 1.0, ease);
     const slide_base = (1.0 - ease) * 26.0;
     const can_hit = app.screen == .settings and settings_t > 0.65;
+    const scroll_y = app.settings_scroll.value;
 
+    const tb_h: f32 = @floatFromInt(app.tokens.titlebar_height);
+    g.pushRectClip(.{ .x = 0.0, .y = tb_h, .w = w, .h = @max(1.0, h - tb_h) });
     g.pushOpacity(enter_alpha);
     if (settings_t < 0.996) {
         const dx = (w * (1.0 - scale)) * 0.5;
@@ -1158,94 +1348,142 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
         g.setTransform(scale, 0, 0, scale, dx, dy);
     }
 
-    const inner_w = @min(780.0, w - 80.0);
+    const inner_w = @max(320.0, @min(780.0, w - 64.0));
     const x = (w - inner_w) * 0.5;
-    const top_y: f32 = 76.0 + slide_base;
+    const top_y: f32 = 72.0 + slide_base - scroll_y;
 
-    g.drawText("Cài đặt", .display_bold, 28.0, .{ .x = x, .y = top_y, .w = 240.0, .h = 38.0 }, app.tokens.ink, .left, .center, true);
+    g.drawText("Cài đặt", .display_bold, 28.0, .{ .x = x, .y = top_y, .w = @max(140.0, inner_w - 116.0), .h = 38.0 }, app.tokens.ink, .left, .center, true);
 
     const back_r = d2d.Rect{ .x = x + inner_w - 104.0, .y = top_y + 2.0, .w = 104.0, .h = 34.0 };
     drawFloatingBackButton(g, app, back_r, app.hover_kind == .settings_back);
     if (can_hit) app.pushHit(.settings_back, 0, back_r, true);
 
-    var y = top_y + 66.0;
+    var y = top_y + 62.0;
     g.drawText("ỨNG DỤNG", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    y += 26.0;
+    y += 24.0;
 
-    icons.drawTag(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
-    g.drawText("Phiên bản", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    const ver_sub = if (app.is_portable)
-        "GekkaHima Launcher · Bản Portable"
-    else
-        "GekkaHima Launcher · Bản Cài đặt";
-    g.drawText(ver_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 480.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    g.drawText("v0.1.6", .mono, 12.5, .{ .x = x + inner_w - 140.0, .y = y, .w = 140.0, .h = 54.0 }, app.tokens.ink_2, .right, .center, true);
-    g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
-    y += 66.0;
+    {
+        const ctrl_w: f32 = 120.0;
+        const text_w = @max(140.0, inner_w - 42.0 - ctrl_w - 16.0);
+        const ver_sub = if (app.is_portable)
+            "GekkaHima Launcher · Bản Portable"
+        else
+            "GekkaHima Launcher · Bản Cài đặt";
+        const rm = measureSettingsRowHeight(g, "Phiên bản", ver_sub, text_w);
+        icons.drawTag(g, x + 16.0, y + rm.row_h * 0.5, 17.0, pal.accent_light);
+        g.drawText("Phiên bản", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 8.0, .w = text_w, .h = rm.title_h }, app.tokens.ink, .left, .top, false);
+        g.drawText(ver_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 12.0 + rm.title_h, .w = text_w, .h = rm.sub_h }, app.tokens.ink_3, .left, .top, false);
+        g.drawText("v0.1.6", .mono, 12.5, .{ .x = x + inner_w - ctrl_w, .y = y, .w = ctrl_w, .h = rm.row_h }, app.tokens.ink_2, .right, .center, true);
+        g.drawLine(x, y + rm.row_h, x + inner_w, y + rm.row_h, app.tokens.rule, 1.0);
+        y += rm.row_h + 8.0;
+    }
 
-    icons.drawFolderOpen(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
-    g.drawText("Thư mục dữ liệu", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    g.drawText("Lưu cài đặt, lịch sử cài bản Việt hóa và bản sao lưu game", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 480.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    const dir_r = d2d.Rect{ .x = x + inner_w - 140.0, .y = y + 10.0, .w = 140.0, .h = 34.0 };
-    drawButtonSubtle(g, app, dir_r, "Mở thư mục", app.hover_kind == .settings_open_data_dir);
-    if (can_hit) app.pushHit(.settings_open_data_dir, 0, dir_r, true);
-    g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
-    y += 86.0 + (1.0 - ease) * 10.0;
+    {
+        const ctrl_w: f32 = 140.0;
+        const text_w = @max(140.0, inner_w - 42.0 - ctrl_w - 16.0);
+        const dir_sub = "Lưu cài đặt, lịch sử cài bản Việt hóa và bản sao lưu game";
+        const rm = measureSettingsRowHeight(g, "Thư mục dữ liệu", dir_sub, text_w);
+        icons.drawFolderOpen(g, x + 16.0, y + rm.row_h * 0.5, 17.0, pal.accent_light);
+        g.drawText("Thư mục dữ liệu", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 8.0, .w = text_w, .h = rm.title_h }, app.tokens.ink, .left, .top, false);
+        g.drawText(dir_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 12.0 + rm.title_h, .w = text_w, .h = rm.sub_h }, app.tokens.ink_3, .left, .top, false);
+        const dir_r = d2d.Rect{ .x = x + inner_w - ctrl_w, .y = y + (rm.row_h - 34.0) * 0.5, .w = ctrl_w, .h = 34.0 };
+        drawButtonSubtle(g, app, dir_r, "Mở thư mục", app.hover_kind == .settings_open_data_dir);
+        if (can_hit) app.pushHit(.settings_open_data_dir, 0, dir_r, true);
+        g.drawLine(x, y + rm.row_h, x + inner_w, y + rm.row_h, app.tokens.rule, 1.0);
+        y += rm.row_h + 26.0 + (1.0 - ease) * 10.0;
+    }
 
     g.drawText("CẬP NHẬT", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    y += 26.0;
+    y += 24.0;
 
-    icons.drawRefresh(g, x + 16.0, y + 26.0, 17.0, pal.accent_light, 0.0);
-    g.drawText("Kiểm tra phiên bản mới", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    const upd_sub = if (app.update_status_msg.len > 0)
-        app.update_status_msg.slice()
-    else
-        "Tự động kiểm tra và tải phiên bản mới nhất của ứng dụng";
-    g.drawText(upd_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+    {
+        const ctrl_w: f32 = if (app.update_available) 172.0 else 154.0;
+        const text_w = @max(140.0, inner_w - 42.0 - ctrl_w - 16.0);
+        const upd_sub = if (app.update_status_msg.len > 0)
+            app.update_status_msg.slice()
+        else
+            "Tự động kiểm tra và tải phiên bản mới nhất của ứng dụng";
+        const rm = measureSettingsRowHeight(g, "Kiểm tra phiên bản mới", upd_sub, text_w);
+        icons.drawRefresh(g, x + 16.0, y + rm.row_h * 0.5, 17.0, pal.accent_light, 0.0);
+        g.drawText("Kiểm tra phiên bản mới", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 8.0, .w = text_w, .h = rm.title_h }, app.tokens.ink, .left, .top, false);
+        g.drawText(upd_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 12.0 + rm.title_h, .w = text_w, .h = rm.sub_h }, app.tokens.ink_3, .left, .top, false);
 
-    if (app.update_available) {
-        const inst_r = d2d.Rect{ .x = x + inner_w - 172.0, .y = y + 10.0, .w = 172.0, .h = 34.0 };
-        if (app.update_installing) {
-            drawButtonDisabled(g, app, inst_r, "Đang cập nhật...");
+        const btn_y = y + (rm.row_h - 34.0) * 0.5;
+        if (app.update_available) {
+            const inst_r = d2d.Rect{ .x = x + inner_w - ctrl_w, .y = btn_y, .w = ctrl_w, .h = 34.0 };
+            if (app.update_installing) {
+                drawButtonDisabled(g, app, inst_r, "Đang cập nhật...");
+            } else {
+                drawButtonAccent(g, app, pal, inst_r, "Cập nhật ngay", false, app.hover_kind == .settings_install_update);
+                if (can_hit) app.pushHit(.settings_install_update, 0, inst_r, true);
+            }
         } else {
-            drawButtonAccent(g, app, pal, inst_r, "Cập nhật ngay", false, app.hover_kind == .settings_install_update);
-            if (can_hit) app.pushHit(.settings_install_update, 0, inst_r, true);
+            const upd_r = d2d.Rect{ .x = x + inner_w - ctrl_w, .y = btn_y, .w = ctrl_w, .h = 34.0 };
+            if (app.update_checking) {
+                drawButtonDisabled(g, app, upd_r, "Đang kiểm tra...");
+            } else {
+                drawButtonAccent(g, app, pal, upd_r, "Kiểm tra cập nhật", false, app.hover_kind == .settings_check_update);
+                if (can_hit) app.pushHit(.settings_check_update, 0, upd_r, true);
+            }
         }
-    } else {
-        const upd_r = d2d.Rect{ .x = x + inner_w - 154.0, .y = y + 10.0, .w = 154.0, .h = 34.0 };
-        if (app.update_checking) {
-            drawButtonDisabled(g, app, upd_r, "Đang kiểm tra...");
-        } else {
-            drawButtonAccent(g, app, pal, upd_r, "Kiểm tra cập nhật", false, app.hover_kind == .settings_check_update);
-            if (can_hit) app.pushHit(.settings_check_update, 0, upd_r, true);
-        }
+        g.drawLine(x, y + rm.row_h, x + inner_w, y + rm.row_h, app.tokens.rule, 1.0);
+        y += rm.row_h + 8.0;
     }
-    g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
-    y += 66.0;
 
-    icons.drawExternalLink(g, x + 16.0, y + 26.0, 16.0, pal.accent_light);
-    g.drawText("Tải thủ công", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 360.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    g.drawText("Mở trang phát hành chính thức trên GitHub Releases", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    const rel_r = d2d.Rect{ .x = x + inner_w - 168.0, .y = y + 10.0, .w = 168.0, .h = 34.0 };
-    drawButtonSubtle(g, app, rel_r, "Mở GitHub Releases", app.hover_kind == .settings_open_releases);
-    if (can_hit) app.pushHit(.settings_open_releases, 0, rel_r, true);
-    g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
-    y += 86.0 + (1.0 - ease) * 14.0;
+    {
+        const ctrl_w: f32 = 168.0;
+        const text_w = @max(140.0, inner_w - 42.0 - ctrl_w - 16.0);
+        const rel_sub = "Mở trang phát hành chính thức trên GitHub Releases";
+        const rm = measureSettingsRowHeight(g, "Tải thủ công", rel_sub, text_w);
+        icons.drawExternalLink(g, x + 16.0, y + rm.row_h * 0.5, 16.0, pal.accent_light);
+        g.drawText("Tải thủ công", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 8.0, .w = text_w, .h = rm.title_h }, app.tokens.ink, .left, .top, false);
+        g.drawText(rel_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 12.0 + rm.title_h, .w = text_w, .h = rm.sub_h }, app.tokens.ink_3, .left, .top, false);
+        const rel_r = d2d.Rect{ .x = x + inner_w - ctrl_w, .y = y + (rm.row_h - 34.0) * 0.5, .w = ctrl_w, .h = 34.0 };
+        drawButtonSubtle(g, app, rel_r, "Mở GitHub Releases", app.hover_kind == .settings_open_releases);
+        if (can_hit) app.pushHit(.settings_open_releases, 0, rel_r, true);
+        g.drawLine(x, y + rm.row_h, x + inner_w, y + rm.row_h, app.tokens.rule, 1.0);
+        y += rm.row_h + 26.0 + (1.0 - ease) * 14.0;
+    }
 
     g.drawText("GIAO DIỆN", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    y += 26.0;
+    y += 24.0;
 
-    icons.drawDesktop(g, x + 16.0, y + 26.0, 17.0, pal.accent_light);
-    g.drawText("Hiệu ứng nền trong suốt", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 6.0, .w = 340.0, .h = 20.0 }, app.tokens.ink, .left, .center, true);
-    g.drawText("Làm mờ nhẹ nền cửa sổ theo giao diện Windows", .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 28.0, .w = 460.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
-    const bd_r = d2d.Rect{ .x = x + inner_w - 124.0, .y = y + 10.0, .w = 124.0, .h = 34.0 };
-    drawButtonSubtle(g, app, bd_r, if (app.mica_active) "Đang bật" else "Đang tắt", app.hover_kind == .settings_toggle_backdrop);
-    if (can_hit) app.pushHit(.settings_toggle_backdrop, 0, bd_r, true);
+    {
+        const ctrl_w: f32 = 124.0;
+        const text_w = @max(140.0, inner_w - 42.0 - ctrl_w - 16.0);
+        const bd_sub = "Làm mờ nhẹ nền cửa sổ theo giao diện Windows";
+        const rm = measureSettingsRowHeight(g, "Hiệu ứng nền trong suốt", bd_sub, text_w);
+        icons.drawDesktop(g, x + 16.0, y + rm.row_h * 0.5, 17.0, pal.accent_light);
+        g.drawText("Hiệu ứng nền trong suốt", .body_semibold, 14.0, .{ .x = x + 42.0, .y = y + 8.0, .w = text_w, .h = rm.title_h }, app.tokens.ink, .left, .top, false);
+        g.drawText(bd_sub, .body_regular, 12.0, .{ .x = x + 42.0, .y = y + 12.0 + rm.title_h, .w = text_w, .h = rm.sub_h }, app.tokens.ink_3, .left, .top, false);
+        const bd_r = d2d.Rect{ .x = x + inner_w - ctrl_w, .y = y + (rm.row_h - 34.0) * 0.5, .w = ctrl_w, .h = 34.0 };
+        drawButtonSubtle(g, app, bd_r, if (app.mica_active) "Đang bật" else "Đang tắt", app.hover_kind == .settings_toggle_backdrop);
+        if (can_hit) app.pushHit(.settings_toggle_backdrop, 0, bd_r, true);
+        y += rm.row_h + 32.0;
+    }
+
+    const total_settings_h = y + scroll_y;
+    app.settings_max_scroll = @max(0.0, total_settings_h - h + 16.0);
+    if (app.settings_scroll.target > app.settings_max_scroll) {
+        app.settings_scroll.target = app.settings_max_scroll;
+    }
+    if (app.settings_scroll.value > app.settings_max_scroll) {
+        app.settings_scroll.value = app.settings_max_scroll;
+    }
+    if (app.settings_max_scroll > 4.0) {
+        const track_top: f32 = 48.0;
+        const track_h = @max(40.0, h - 60.0);
+        const thumb_h = @max(36.0, track_h * (h / total_settings_h));
+        const frac = std.math.clamp(app.settings_scroll.value / app.settings_max_scroll, 0.0, 1.0);
+        const thumb_y = track_top + (track_h - thumb_h) * frac;
+        g.fillRoundedRect(.{ .x = w - 8.0, .y = thumb_y, .w = 4.0, .h = thumb_h }, 2.0, 0x48FFFFFF);
+    }
 
     if (settings_t < 0.996) {
         g.resetTransform();
     }
     g.popOpacity();
+    g.popRectClip();
 }
 
 fn drawStatusPill(
@@ -1364,12 +1602,14 @@ fn drawToast(g: *d2d.Gfx, app: *const state.AppState, pal: state.Palette, w: f32
     if (txt.len == 0) return;
     const fade = spring.clamp01(app.toast_spring.value);
     if (fade <= 0.01) return;
-    const m = g.measureText(txt, .body_medium, 13.0, 560.0, 36.0, true);
-    const tw = @min(600.0, m.width + 54.0);
-    const th: f32 = 38.0;
+    const max_tw = @max(220.0, @min(600.0, w - 48.0));
+    const max_text_w = @max(140.0, max_tw - 52.0);
+    const m = g.measureText(txt, .body_medium, 13.0, max_text_w, 160.0, false);
+    const tw = @min(max_tw, @max(180.0, @ceil(m.width) + 56.0));
+    const th = @max(38.0, @ceil(m.height) + 18.0);
     const r = d2d.Rect{
         .x = (w - tw) * 0.5,
-        .y = h - 58.0 + (1.0 - fade) * 12.0,
+        .y = h - th - 20.0 + (1.0 - fade) * 12.0,
         .w = tw,
         .h = th,
     };
@@ -1379,6 +1619,7 @@ fn drawToast(g: *d2d.Gfx, app: *const state.AppState, pal: state.Palette, w: f32
     g.fillRoundedRect(r, 10.0, 0xE8171A23);
     g.drawSpecularBorder(r, 10.0, 0x3CFFFFFF, 0x18FFFFFF, 1.0);
     icons.drawInfo(g, r.x + 20.0, r.y + th * 0.5, 14.5, pal.accent_light);
-    g.drawText(txt, .body_medium, 13.0, .{ .x = r.x + 34.0, .y = r.y, .w = tw - 48.0, .h = th }, 0xF8FFFFFF, .left, .center, true);
+    const text_pad_y = @max(6.0, (th - @ceil(m.height)) * 0.5);
+    g.drawText(txt, .body_medium, 13.0, .{ .x = r.x + 36.0, .y = r.y + text_pad_y, .w = tw - 50.0, .h = th - text_pad_y }, 0xF8FFFFFF, .left, .top, false);
     g.popOpacity();
 }

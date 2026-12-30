@@ -78,8 +78,8 @@ pub const ThemeTokens = struct {
 
     window_width: i32 = 1280,
     window_height: i32 = 800,
-    window_min_width: i32 = 1100,
-    window_min_height: i32 = 700,
+    window_min_width: i32 = 760,
+    window_min_height: i32 = 560,
     titlebar_height: i32 = 40,
     caption_btn_width: i32 = 46,
     poster_width: f32 = 640.0,
