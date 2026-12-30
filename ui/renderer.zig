@@ -5,6 +5,139 @@ const cover_art = @import("gfx/cover_art.zig");
 const spring = @import("spring.zig");
 const state = @import("app_state.zig");
 
+const SYSTEMTIME = extern struct {
+    wYear: u16,
+    wMonth: u16,
+    wDayOfWeek: u16,
+    wDay: u16,
+    wHour: u16,
+    wMinute: u16,
+    wSecond: u16,
+    wMilliseconds: u16,
+};
+
+const FILETIME = extern struct {
+    dwLowDateTime: u32,
+    dwHighDateTime: u32,
+};
+
+extern "kernel32" fn SystemTimeToFileTime(lpSystemTime: *const SYSTEMTIME, lpFileTime: *FILETIME) callconv(.winapi) i32;
+extern "kernel32" fn FileTimeToSystemTime(lpFileTime: *const FILETIME, lpSystemTime: *SYSTEMTIME) callconv(.winapi) i32;
+extern "kernel32" fn SystemTimeToTzSpecificLocalTime(lpTimeZoneInformation: ?*const anyopaque, lpUniversalTime: *const SYSTEMTIME, lpLocalTime: *SYSTEMTIME) callconv(.winapi) i32;
+
+fn parseDigitsU16(s: []const u8) ?u16 {
+    if (s.len == 0) return null;
+    var val: u32 = 0;
+    for (s) |ch| {
+        if (ch < '0' or ch > '9') return null;
+        val = val * 10 + (ch - '0');
+    }
+    if (val > 65535) return null;
+    return @intCast(val);
+}
+
+fn formatTimestampLocal(raw: []const u8, empty_fallback: []const u8, out_buf: []u8) []const u8 {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0) return empty_fallback;
+    if (s.len < 10 or s[4] != '-' or s[7] != '-') return s;
+
+    const year = parseDigitsU16(s[0..4]) orelse return s;
+    const month = parseDigitsU16(s[5..7]) orelse return s;
+    const day = parseDigitsU16(s[8..10]) orelse return s;
+    if (year < 1601 or month < 1 or month > 12 or day < 1 or day > 31) return s;
+
+    if (s.len == 10) {
+        return std.fmt.bufPrint(out_buf, "{d:0>2}/{d:0>2}/{d:0>4}", .{ day, month, year }) catch s;
+    }
+
+    if (s.len < 16 or (s[10] != 'T' and s[10] != 't' and s[10] != ' ') or s[13] != ':') {
+        return std.fmt.bufPrint(out_buf, "{d:0>2}/{d:0>2}/{d:0>4}", .{ day, month, year }) catch s;
+    }
+
+    const hour = parseDigitsU16(s[11..13]) orelse return s;
+    const minute = parseDigitsU16(s[14..16]) orelse return s;
+    if (hour > 23 or minute > 59) return s;
+
+    var second: u16 = 0;
+    var pos: usize = 16;
+    if (s.len >= 19 and s[16] == ':') {
+        second = parseDigitsU16(s[17..19]) orelse 0;
+        if (second > 59) second = 0;
+        pos = 19;
+    }
+    if (pos < s.len and s[pos] == '.') {
+        pos += 1;
+        while (pos < s.len and s[pos] >= '0' and s[pos] <= '9') : (pos += 1) {}
+    }
+
+    var has_tz = false;
+    var offset_min: i64 = 0;
+    if (pos < s.len) {
+        if (s[pos] == 'Z' or s[pos] == 'z') {
+            has_tz = true;
+            offset_min = 0;
+        } else if ((s[pos] == '+' or s[pos] == '-') and pos + 3 <= s.len) {
+            const sign: i64 = if (s[pos] == '+') 1 else -1;
+            if (parseDigitsU16(s[pos + 1 .. pos + 3])) |tz_h| {
+                var tz_m: u16 = 0;
+                const m_pos = if (pos + 3 < s.len and s[pos + 3] == ':') pos + 4 else pos + 3;
+                if (m_pos + 2 <= s.len) {
+                    tz_m = parseDigitsU16(s[m_pos .. m_pos + 2]) orelse 0;
+                }
+                if (tz_h <= 23 and tz_m <= 59) {
+                    has_tz = true;
+                    offset_min = sign * (@as(i64, tz_h) * 60 + @as(i64, tz_m));
+                }
+            }
+        }
+    }
+
+    var disp = SYSTEMTIME{
+        .wYear = year,
+        .wMonth = month,
+        .wDayOfWeek = 0,
+        .wDay = day,
+        .wHour = hour,
+        .wMinute = minute,
+        .wSecond = second,
+        .wMilliseconds = 0,
+    };
+
+    if (has_tz) {
+        var utc = disp;
+        if (offset_min != 0) {
+            var ft: FILETIME = undefined;
+            if (SystemTimeToFileTime(&utc, &ft) != 0) {
+                const ticks: i64 = @intCast((@as(u64, ft.dwHighDateTime) << 32) | @as(u64, ft.dwLowDateTime));
+                const shifted: i64 = ticks - offset_min * 60 * 10_000_000;
+                if (shifted >= 0) {
+                    const u_ticks: u64 = @intCast(shifted);
+                    var utc_ft = FILETIME{
+                        .dwLowDateTime = @truncate(u_ticks),
+                        .dwHighDateTime = @truncate(u_ticks >> 32),
+                    };
+                    var norm_utc: SYSTEMTIME = undefined;
+                    if (FileTimeToSystemTime(&utc_ft, &norm_utc) != 0) {
+                        utc = norm_utc;
+                    }
+                }
+            }
+        }
+        var local: SYSTEMTIME = undefined;
+        if (SystemTimeToTzSpecificLocalTime(null, &utc, &local) != 0) {
+            disp = local;
+        }
+    }
+
+    return std.fmt.bufPrint(out_buf, "{d:0>2}:{d:0>2} · {d:0>2}/{d:0>2}/{d:0>4}", .{
+        disp.wHour,
+        disp.wMinute,
+        disp.wDay,
+        disp.wMonth,
+        disp.wYear,
+    }) catch s;
+}
+
 pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
     app.clearHits();
 
@@ -937,7 +1070,9 @@ fn drawDetailView(
                     var vt_buf: [96]u8 = undefined;
                     const vt = std.fmt.bufPrint(&vt_buf, "Phiên bản {s}", .{ver.version.slice()}) catch ver.version.slice();
                     g.drawText(vt, .body_semibold, 14.0, .{ .x = pad_x, .y = ry, .w = 320.0, .h = 22.0 }, app.tokens.ink, .left, .center, true);
-                    g.drawText(ver.published_at.slice(), .mono, 11.5, .{ .x = pad_x + content_w - 220.0, .y = ry, .w = 220.0, .h = 22.0 }, app.tokens.ink_3, .right, .center, true);
+                    var date_buf: [64]u8 = undefined;
+                    const pub_txt = formatTimestampLocal(ver.published_at.slice(), "Chưa có ngày", &date_buf);
+                    g.drawText(pub_txt, .body_medium, 12.0, .{ .x = pad_x + content_w - 220.0, .y = ry, .w = 220.0, .h = 22.0 }, app.tokens.ink_3, .right, .center, true);
                     const clog = if (ver.changelog.len > 0) ver.changelog.slice() else "Cập nhật gói tài nguyên Việt hóa.";
                     g.drawText(clog, .body_regular, 13.0, .{ .x = pad_x, .y = ry + 26.0, .w = content_w, .h = 44.0 }, app.tokens.ink_2, .left, .top, false);
                     g.drawLine(pad_x, ry + 76.0, pad_x + content_w, ry + 76.0, app.tokens.rule, 1.0);
@@ -976,7 +1111,9 @@ fn drawDetailView(
                     g.fillCircle(pad_x + content_w - 110.0, ry + 11.0, 3.5, dot_col);
                     g.drawText(state.historyStatusLabel(item.status), .body_semibold, 12.0, .{ .x = pad_x + content_w - 102.0, .y = ry, .w = 102.0, .h = 22.0 }, dot_col, .left, .center, true);
 
-                    g.drawText(item.installed_at.slice(), .mono, 11.5, .{ .x = pad_x, .y = ry + 22.0, .w = 280.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
+                    var hist_date_buf: [64]u8 = undefined;
+                    const hist_time_txt = formatTimestampLocal(item.installed_at.slice(), "", &hist_date_buf);
+                    g.drawText(hist_time_txt, .body_regular, 12.0, .{ .x = pad_x, .y = ry + 22.0, .w = 280.0, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
                     g.drawText(item.message.slice(), .body_regular, 13.0, .{ .x = pad_x, .y = ry + 42.0, .w = content_w, .h = 22.0 }, app.tokens.ink_2, .left, .center, true);
                     g.drawText(item.backup_dir.slice(), .mono, 11.0, .{ .x = pad_x, .y = ry + 64.0, .w = content_w, .h = 18.0 }, app.tokens.ink_4, .left, .center, true);
                     g.drawLine(pad_x, ry + 88.0, pad_x + content_w, ry + 88.0, app.tokens.rule, 1.0);
