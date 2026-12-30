@@ -8,8 +8,8 @@ uses
   SysUtils, fpjson, jsonparser;
 
 const
-  DEFAULT_RELEASE_OWNER = 'GekkaHima';
-  DEFAULT_RELEASE_REPO  = 'GekkaHima_Launcher';
+  DEFAULT_RELEASE_OWNER = 'ntlinhkana';
+  DEFAULT_RELEASE_REPO  = 'VH_Launcher';
   FALLBACK_API_BASE_URL = 'https://api.gekkahima.com';
 
 type
@@ -115,6 +115,8 @@ function GhEnsureAndLoadLauncherConfig(
 function GhSaveLauncherConfig(const AppDataDir: UTF8String; const Cfg: TLauncherConfig; out ErrMsg: UTF8String): Boolean;
 function GhResolveApiBaseUrl(const Cfg: TLauncherConfig): UTF8String;
 function GhResolveApiSecret(const Cfg: TLauncherConfig): UTF8String;
+procedure GhResolveReleaseRepo(const Cfg: TLauncherConfig; out Owner, Repo: UTF8String);
+function GhResolveReleasesPageUrl(const Cfg: TLauncherConfig): UTF8String;
 
 implementation
 
@@ -141,6 +143,37 @@ end;
 function IsDefaultFallbackApiUrl(const S: UTF8String): Boolean;
 begin
   Result := (S = FALLBACK_API_BASE_URL) or (Pos('api.gekkahima.com', S) > 0);
+end;
+
+function IsLegacyUpstreamReleasePair(const Owner, Repo: UTF8String): Boolean;
+var
+  O, R: UTF8String;
+begin
+  O := LowerCase(Trim(Owner));
+  R := LowerCase(Trim(Repo));
+  Result :=
+    ((O = 'hian699') and ((R = 'gekkahimavh_launcher') or (R = 'vh_launcher'))) or
+    ((O = 'gekkahima') and (R = 'gekkahima_launcher'));
+end;
+
+function NormalizeReleaseConfig(var Rel: TAppReleaseConfig): Boolean;
+var
+  O, R: UTF8String;
+begin
+  O := Trim(Rel.Owner);
+  R := Trim(Rel.Repo);
+  if (O = '') or (R = '') or IsLegacyUpstreamReleasePair(O, R) then
+  begin
+    Result := (Rel.Owner <> DEFAULT_RELEASE_OWNER) or (Rel.Repo <> DEFAULT_RELEASE_REPO);
+    Rel.Owner := DEFAULT_RELEASE_OWNER;
+    Rel.Repo := DEFAULT_RELEASE_REPO;
+  end
+  else
+  begin
+    Result := (Rel.Owner <> O) or (Rel.Repo <> R);
+    Rel.Owner := O;
+    Rel.Repo := R;
+  end;
 end;
 
 procedure GhSetEmbeddedDefaults(
@@ -452,10 +485,12 @@ begin
   end;
   SetLength(Result.Games, OutIdx);
 
-  if (Trim(UserCfg.Release.Owner) = '') or (Trim(UserCfg.Release.Repo) = '') then
+  if (Trim(UserCfg.Release.Owner) = '') or (Trim(UserCfg.Release.Repo) = '') or
+     IsLegacyUpstreamReleasePair(UserCfg.Release.Owner, UserCfg.Release.Repo) then
     Result.Release := DefaultCfg.Release
   else
     Result.Release := UserCfg.Release;
+  NormalizeReleaseConfig(Result.Release);
 
   HasUserApi := UserCfg.HasApiBaseUrl and (Trim(UserCfg.ApiBaseUrl) <> '');
   NormUserApi := TrimTrailingSlash(UserCfg.ApiBaseUrl);
@@ -750,6 +785,8 @@ begin
     end;
   end;
 
+  NormalizeReleaseConfig(DefaultCfg.Release);
+
   if (not IsDefaultFallbackApiUrl(EnvOrCompiledUrl)) and
      ((not DefaultCfg.HasApiBaseUrl) or (Trim(DefaultCfg.ApiBaseUrl) = '') or
       IsDefaultFallbackApiUrl(TrimTrailingSlash(DefaultCfg.ApiBaseUrl)) or
@@ -793,7 +830,9 @@ begin
   begin
     Cfg := UserCfg;
     UserUpdated := False;
-    if (not IsDefaultFallbackApiUrl(EnvOrCompiledUrl)) and
+    NormalizeReleaseConfig(DefaultCfg.Release);
+
+  if (not IsDefaultFallbackApiUrl(EnvOrCompiledUrl)) and
        ((not Cfg.HasApiBaseUrl) or (Trim(Cfg.ApiBaseUrl) = '') or
         IsPlaceholderCatalogUrl(TrimTrailingSlash(Cfg.ApiBaseUrl)) or
         IsDefaultFallbackApiUrl(TrimTrailingSlash(Cfg.ApiBaseUrl))) then
@@ -808,6 +847,8 @@ begin
       Cfg.ApiSecret := EnvOrCompiledSecret;
       UserUpdated := True;
     end;
+    if NormalizeReleaseConfig(Cfg.Release) then
+      UserUpdated := True;
     if UserUpdated then
     begin
       if not GhSaveLauncherConfig(AppDataDir, Cfg, ErrMsg) then
@@ -815,8 +856,7 @@ begin
     end;
   end;
 
-  if Trim(Cfg.Release.Owner) = '' then Cfg.Release.Owner := DEFAULT_RELEASE_OWNER;
-  if Trim(Cfg.Release.Repo) = '' then Cfg.Release.Repo := DEFAULT_RELEASE_REPO;
+  NormalizeReleaseConfig(Cfg.Release);
   if (not Cfg.HasApiBaseUrl) or (Trim(Cfg.ApiBaseUrl) = '') then
   begin
     Cfg.HasApiBaseUrl := True;
@@ -847,6 +887,24 @@ begin
     Result := Trim(Cfg.ApiSecret)
   else
     Result := GhDefaultLauncherSecret;
+end;
+
+procedure GhResolveReleaseRepo(const Cfg: TLauncherConfig; out Owner, Repo: UTF8String);
+var
+  Rel: TAppReleaseConfig;
+begin
+  Rel := Cfg.Release;
+  NormalizeReleaseConfig(Rel);
+  Owner := Rel.Owner;
+  Repo := Rel.Repo;
+end;
+
+function GhResolveReleasesPageUrl(const Cfg: TLauncherConfig): UTF8String;
+var
+  Owner, Repo: UTF8String;
+begin
+  GhResolveReleaseRepo(Cfg, Owner, Repo);
+  Result := 'https://github.com/' + Owner + '/' + Repo + '/releases';
 end;
 
 end.

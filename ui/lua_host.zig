@@ -57,7 +57,7 @@ pub const ThemeTokens = struct {
     ink: u32 = 0xFFFFFFFF,
     ink_2: u32 = 0xCCFFFFFF,
     ink_3: u32 = 0x8CFFFFFF,
-    ink_4: u32 = 0x6EFFFFFF,
+    ink_4: u32 = 0x85FFFFFF,
 
     rule: u32 = 0x14FFFFFF,
     rule_light: u32 = 0x38FFFFFF,
@@ -259,6 +259,8 @@ test "Lua 5.5.1 parses Expressive Fluent 2 theme schema v2 and sandboxes os/io" 
     const tokens = try host.evalThemeSource(theme_src, "@fluent_dark.lua");
     try std.testing.expectEqual(@as(u32, 2), tokens.schema_version);
     try std.testing.expectEqual(@as(u32, 0xFF17181D), tokens.paper);
+    try std.testing.expect(((tokens.ink_4 >> 24) & 0xFF) >= 0x80);
+    try std.testing.expect((((ThemeTokens{}).ink_4 >> 24) & 0xFF) >= 0x80);
     try std.testing.expectEqual(@as(f32, 640.0), tokens.poster_width);
     try std.testing.expectEqual(@as(f32, 185.0), tokens.track_stiffness);
 }

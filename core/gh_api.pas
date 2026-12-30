@@ -8,8 +8,8 @@ uses
   SysUtils, fpjson, jsonparser, gh_config, gh_zip;
 
 const
-  PUBLIC_RELEASES_OWNER    = 'hian699';
-  PUBLIC_RELEASES_REPO     = 'GekkaHimaVH_Launcher';
+  PUBLIC_RELEASES_OWNER    = 'ntlinhkana';
+  PUBLIC_RELEASES_REPO     = 'VH_Launcher';
   PORTABLE_ZIP_SUFFIX      = '_x64-portable.zip';
   PORTABLE_EXE_SUFFIX      = '_x64-portable.exe';
   SETUP_EXE_SUFFIX         = '_x64-setup.exe';
@@ -150,8 +150,8 @@ function GhBuildAtomicPortableSwapScript(
   const NewSqlite: UTF8String = '';
   const BackupSqlite: UTF8String = ''
 ): UTF8String;
-function GhGetPortableUpdateInfoJson(const CurrentVersion: UTF8String; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
-function GhInstallPortableUpdate(const CurrentVersion: UTF8String; CancelFlag: TGhCancelFlag; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
+function GhGetPortableUpdateInfoJson(const Cfg: TLauncherConfig; const CurrentVersion: UTF8String; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
+function GhInstallPortableUpdate(const Cfg: TLauncherConfig; const CurrentVersion: UTF8String; CancelFlag: TGhCancelFlag; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
 
 implementation
 
@@ -1150,7 +1150,7 @@ begin
     'exit 1' + LineEnding;
 end;
 
-function FetchGithubLatestReleaseJson(out RootObj: TJSONObject; out ErrMsg: UTF8String): Boolean;
+function FetchGithubLatestReleaseJson(const Owner, Repo: UTF8String; out RootObj: TJSONObject; out ErrMsg: UTF8String): Boolean;
 var
   Url, Body: UTF8String;
   ReqEmpty, ResBytes: TBytes;
@@ -1161,7 +1161,7 @@ begin
   RootObj := nil;
   ErrMsg := '';
   SetLength(ReqEmpty, 0);
-  Url := 'https://api.github.com/repos/' + PUBLIC_RELEASES_OWNER + '/' + PUBLIC_RELEASES_REPO + '/releases/latest';
+  Url := 'https://api.github.com/repos/' + Owner + '/' + Repo + '/releases/latest';
   if not GhHttpRequest('GET', Url, '', 'Accept: application/vnd.github+json'#13#10, ReqEmpty, nil, nil, nil, StatusCode, ResBytes, ErrMsg, WasCancelled) then
     Exit(False);
   if (StatusCode < 200) or (StatusCode >= 300) then
@@ -1246,18 +1246,19 @@ begin
   end;
 end;
 
-function GhGetPortableUpdateInfoJson(const CurrentVersion: UTF8String; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
+function GhGetPortableUpdateInfoJson(const Cfg: TLauncherConfig; const CurrentVersion: UTF8String; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
 var
   RelObj, AssetObj, OutObj, AssetOut: TJSONObject;
-  RuntimeMode, TagName, LatestVer, HtmlUrl: UTF8String;
+  RuntimeMode, TagName, LatestVer, HtmlUrl, Owner, Repo: UTF8String;
   IsPortable, Avail: Boolean;
 begin
   OutJson := '';
   ErrMsg := '';
   IsPortable := GhIsPortableRuntime;
   if IsPortable then RuntimeMode := 'portable' else RuntimeMode := 'installed';
+  GhResolveReleaseRepo(Cfg, Owner, Repo);
 
-  if not FetchGithubLatestReleaseJson(RelObj, ErrMsg) then Exit(False);
+  if not FetchGithubLatestReleaseJson(Owner, Repo, RelObj, ErrMsg) then Exit(False);
   try
     TagName := JStr(RelObj, 'tag_name');
     LatestVer := NormalizeVer(TagName);
@@ -1268,7 +1269,7 @@ begin
     Avail := (AssetObj <> nil) and (GhCompareSemver(LatestVer, CurrentVersion) > 0);
     HtmlUrl := Trim(JStr(RelObj, 'html_url'));
     if HtmlUrl = '' then
-      HtmlUrl := 'https://github.com/' + PUBLIC_RELEASES_OWNER + '/' + PUBLIC_RELEASES_REPO + '/releases/latest';
+      HtmlUrl := 'https://github.com/' + Owner + '/' + Repo + '/releases/latest';
 
     OutObj := TJSONObject.Create;
     try
@@ -1299,9 +1300,9 @@ begin
   end;
 end;
 
-function GhInstallPortableUpdate(const CurrentVersion: UTF8String; CancelFlag: TGhCancelFlag; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
+function GhInstallPortableUpdate(const Cfg: TLauncherConfig; const CurrentVersion: UTF8String; CancelFlag: TGhCancelFlag; out OutJson: UTF8String; out ErrMsg: UTF8String): Boolean;
 var
-  ExePath, ExeDir, CurrentDll, CurrentSqlite, TempRoot, ExtractDir, ContentRoot: UTF8String;
+  ExePath, ExeDir, CurrentDll, CurrentSqlite, TempRoot, ExtractDir, ContentRoot, Owner, Repo: UTF8String;
   AssetName, AssetUrl, DigestStr, ExpectedSha, ActualSha: UTF8String;
   NewExe, NewDll, NewSqlite, BackupExe, BackupDll, BackupSqlite, SetupPath, ScriptPath, ScriptContent: UTF8String;
   RelObj, AssetObj, OutObj: TJSONObject;
@@ -1316,8 +1317,9 @@ begin
   ErrMsg := '';
   ExePath := GhGetExePath;
   IsPortable := GhIsPortableRuntime;
+  GhResolveReleaseRepo(Cfg, Owner, Repo);
 
-  if not FetchGithubLatestReleaseJson(RelObj, ErrMsg) then Exit(False);
+  if not FetchGithubLatestReleaseJson(Owner, Repo, RelObj, ErrMsg) then Exit(False);
   try
     if GhCompareSemver(JStr(RelObj, 'tag_name'), CurrentVersion) <= 0 then
     begin

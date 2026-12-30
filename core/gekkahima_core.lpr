@@ -33,7 +33,8 @@ exports
   gh_core_run_steam,
   gh_core_get_portable_update_info_json,
   gh_core_install_portable_update_json,
-  gh_core_fetch_cover_file;
+  gh_core_fetch_cover_file,
+  gh_core_get_release_url;
 
 begin
   IsMultiThread := True;

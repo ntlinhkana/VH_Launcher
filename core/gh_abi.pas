@@ -8,7 +8,7 @@ uses
   gh_winfs;
 
 const
-  GH_ABI_VER = 3;
+  GH_ABI_VER = 4;
   GH_OK = gh_winfs.GH_OK;
   GH_ERR_INVALID_ARG = gh_winfs.GH_ERR_INVALID_ARG;
   GH_ERR_BUFFER_TOO_SMALL = gh_winfs.GH_ERR_BUFFER_TOO_SMALL;

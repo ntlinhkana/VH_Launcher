@@ -1,8 +1,8 @@
 {
   "schemaVersion": "1.0",
   "release": {
-    "owner": "hian699",
-    "repo": "GekkaHimaVH_Launcher"
+    "owner": "ntlinhkana",
+    "repo": "VH_Launcher"
   },
   "apiBaseUrl": "https://api.gekkahima.com",
   "apiSecret": "",

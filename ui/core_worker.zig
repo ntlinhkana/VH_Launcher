@@ -128,6 +128,7 @@ pub const EventKind = enum {
 pub const CoreEvent = struct {
     kind: EventKind = .catalog_loaded,
     ok: bool = true,
+    from_cache: bool = false,
     is_uninstall: bool = false,
     update_available: bool = false,
     is_portable: bool = build_options.is_portable,
@@ -141,6 +142,7 @@ pub const CoreEvent = struct {
     saved_dirs_json_buf: ?[]u8 = null,
     last_game_id: state.FixedStr(96) = .{},
     saved_backdrop: state.FixedStr(32) = .{},
+    release_url: state.FixedStr(256) = .{},
 };
 
 const QUEUE_CAP = 32;
@@ -359,6 +361,10 @@ pub const CoreWorker = struct {
                     defer bm.deinit();
                     ev.saved_backdrop.set(bm.slice());
                 }
+                if (self.core.getReleaseUrl() catch null) |ru| {
+                    defer ru.deinit();
+                    ev.release_url.set(ru.slice());
+                }
 
                 if (self.core.getPatchHistoryJson(null) catch null) |hist| {
                     defer hist.deinit();
@@ -366,19 +372,35 @@ pub const CoreWorker = struct {
                 }
 
                 const games_res = self.core.getGamesJson(&err_buf) catch {
+                    const emsg = std.mem.sliceTo(&err_buf, 0);
+                    const err_txt = if (emsg.len > 0) emsg else "Không thể tải danh sách game từ máy chủ.";
+                    if (self.core.getUiState("cached-catalog-json") catch null) |cached| {
+                        defer cached.deinit();
+                        if (hasValidCachedCatalogJson(cached.slice())) {
+                            ev.from_cache = true;
+                            ev.str_a.set(err_txt);
+                            ev.json_buf = dupeSlice(cached.slice());
+                            ev.saved_dirs_json_buf = self.buildSavedDirsJson(cached.slice());
+                            self.pushEvent(ev);
+                            return;
+                        }
+                    }
                     var fev = CoreEvent{
                         .kind = .catalog_failed,
                         .ok = false,
                         .is_portable = ev.is_portable,
                         .uses_sqlite = ev.uses_sqlite,
                         .history_json_buf = ev.history_json_buf,
+                        .release_url = ev.release_url,
                     };
-                    const emsg = std.mem.sliceTo(&err_buf, 0);
-                    fev.str_a.set(if (emsg.len > 0) emsg else "Không thể tải danh sách game từ máy chủ.");
+                    fev.str_a.set(err_txt);
                     self.pushEvent(fev);
                     return;
                 };
                 defer games_res.deinit();
+                if (hasValidCachedCatalogJson(games_res.slice())) {
+                    self.core.setUiState("cached-catalog-json", games_res.ptr) catch {};
+                }
                 ev.json_buf = dupeSlice(games_res.slice());
 
                 ev.saved_dirs_json_buf = self.buildSavedDirsJson(games_res.slice());
@@ -733,11 +755,25 @@ pub fn applyHistoryJson(app: *state.AppState, json_bytes: []const u8) void {
     app.recomputeInstallStatesFromHistory();
 }
 
-pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorker, json_bytes: []const u8, saved_dirs_json: ?[]const u8) void {
+pub fn hasValidCachedCatalogJson(json_bytes: []const u8) bool {
+    if (json_bytes.len < 2) return false;
     const parsed = std.json.parseFromSlice([]JsonGameDto, std.heap.c_allocator, json_bytes, .{
         .ignore_unknown_fields = true,
-    }) catch return;
+    }) catch return false;
     defer parsed.deinit();
+    if (parsed.value.len == 0) return false;
+    for (parsed.value) |dto| {
+        if (dto.id.len > 0 and dto.title.len > 0) return true;
+    }
+    return false;
+}
+
+pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorker, json_bytes: []const u8, saved_dirs_json: ?[]const u8) bool {
+    const parsed = std.json.parseFromSlice([]JsonGameDto, std.heap.c_allocator, json_bytes, .{
+        .ignore_unknown_fields = true,
+    }) catch return false;
+    defer parsed.deinit();
+    if (parsed.value.len == 0) return false;
 
     var prev_active_id: state.FixedStr(96) = .{};
     if (app.game_count > 0) {
@@ -853,6 +889,7 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
             }
         }
     }
+    return app.game_count > 0;
 }
 
 pub fn applyVersionsJson(app: *state.AppState, slug: []const u8, json_bytes: []const u8) void {
@@ -898,4 +935,12 @@ pub fn applyPortableUpdateJson(app: *state.AppState, json_bytes: []const u8) voi
         app.update_status_msg.set(msg);
         app.showToast(msg);
     }
+}
+
+test "hasValidCachedCatalogJson rejects empty or malformed payloads and accepts valid game array" {
+    try std.testing.expect(!hasValidCachedCatalogJson(""));
+    try std.testing.expect(!hasValidCachedCatalogJson("{}"));
+    try std.testing.expect(!hasValidCachedCatalogJson("[]"));
+    try std.testing.expect(!hasValidCachedCatalogJson("[{\"id\":\"\",\"title\":\"Missing ID\"}]"));
+    try std.testing.expect(hasValidCachedCatalogJson("[{\"id\":\"1\",\"slug\":\"dream\",\"title\":\"Dreamin' Her\"}]"));
 }

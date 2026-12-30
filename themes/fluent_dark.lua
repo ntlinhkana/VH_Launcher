@@ -18,7 +18,7 @@ return {
     ink = 0xFFFFFFFF,
     ink_2 = 0xCCFFFFFF,
     ink_3 = 0x8CFFFFFF,
-    ink_4 = 0x6EFFFFFF,
+    ink_4 = 0x85FFFFFF,
 
     rule = 0x14FFFFFF,
     rule_light = 0x38FFFFFF,

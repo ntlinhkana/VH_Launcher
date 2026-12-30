@@ -12,7 +12,7 @@ extern "kernel32" fn GetModuleFileNameW(hModule: ?HMODULE, lpFilename: [*]u16, n
 
 const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x00000008;
 
-pub const GH_ABI_VERSION: u32 = 3;
+pub const GH_ABI_VERSION: u32 = 4;
 pub const GH_OK: i32 = 0;
 pub const GH_ERR_INVALID_ARG: i32 = -1;
 pub const GH_ERR_BUFFER_TOO_SMALL: i32 = -2;
@@ -86,6 +86,7 @@ const StaticCoreExterns = struct {
     extern "c" fn gh_core_get_portable_update_info_json(cur_ver: ?[*:0]const u8, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
     extern "c" fn gh_core_install_portable_update_json(cur_ver: [*:0]const u8, cancel_flag: ?*i32, out_json: *?[*:0]u8, out_err: *?[*:0]u8) i32;
     extern "c" fn gh_core_fetch_cover_file(url: ?[*:0]const u8, out_path: *?[*:0]u8, out_err: *?[*:0]u8) i32;
+    extern "c" fn gh_core_get_release_url(out_url: *?[*:0]u8, out_err: *?[*:0]u8) i32;
 };
 
 pub const OwnedCoreString = struct {
@@ -143,6 +144,7 @@ pub const CoreApi = struct {
     get_portable_update_info_json_fn: FnGetJson1,
     install_portable_update_json_fn: FnPortableUpdate,
     fetch_cover_file_fn: FnGetJson1,
+    get_release_url_fn: FnGetJson0,
 
     pub fn loadDefault() !CoreApi {
         if (comptime build_options.static_core) {
@@ -176,6 +178,7 @@ pub const CoreApi = struct {
                 .get_portable_update_info_json_fn = &StaticCoreExterns.gh_core_get_portable_update_info_json,
                 .install_portable_update_json_fn = &StaticCoreExterns.gh_core_install_portable_update_json,
                 .fetch_cover_file_fn = &StaticCoreExterns.gh_core_fetch_cover_file,
+                .get_release_url_fn = &StaticCoreExterns.gh_core_get_release_url,
             };
             if (api.abi_version_fn() != GH_ABI_VERSION) {
                 return error.CoreAbiVersionMismatch;
@@ -247,6 +250,7 @@ pub const CoreApi = struct {
             .get_portable_update_info_json_fn = try lookup(FnGetJson1, mod, "gh_core_get_portable_update_info_json"),
             .install_portable_update_json_fn = try lookup(FnPortableUpdate, mod, "gh_core_install_portable_update_json"),
             .fetch_cover_file_fn = try lookup(FnGetJson1, mod, "gh_core_fetch_cover_file"),
+            .get_release_url_fn = try lookup(FnGetJson0, mod, "gh_core_get_release_url"),
         };
 
         if (api.abi_version_fn() != GH_ABI_VERSION) {
@@ -508,6 +512,18 @@ pub const CoreApi = struct {
         if (err_ptr) |p| self.free_string_fn(p);
         return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
     }
+
+    pub fn getReleaseUrl(self: *const CoreApi) !OwnedCoreString {
+        var out_ptr: ?[*:0]u8 = null;
+        var err_ptr: ?[*:0]u8 = null;
+        const rc = self.get_release_url_fn(&out_ptr, &err_ptr);
+        if (err_ptr) |p| self.free_string_fn(p);
+        if (rc != GH_OK or out_ptr == null) {
+            if (out_ptr) |p| self.free_string_fn(p);
+            return error.CoreOperationFailed;
+        }
+        return .{ .ptr = out_ptr.?, .free_fn = self.free_string_fn };
+    }
 };
 
 fn lookup(comptime T: type, mod: HMODULE, name: [*:0]const u8) !T {
@@ -515,11 +531,11 @@ fn lookup(comptime T: type, mod: HMODULE, name: [*:0]const u8) !T {
     return @ptrCast(@alignCast(raw));
 }
 
-test "CoreApi loads FPC 3.2.4 gekkahima_core.dll ABI v3 and verifies storage roundtrip" {
+test "CoreApi loads FPC 3.2.4 gekkahima_core.dll ABI v4 and verifies storage and release URL" {
     var core = try CoreApi.loadDefault();
     defer core.deinit();
 
-    try std.testing.expectEqual(@as(u32, 3), core.abiVersion());
+    try std.testing.expectEqual(@as(u32, 4), core.abiVersion());
     try std.testing.expectEqualStrings("GekkaHimaCore/0.2.0-fpc3.2.4", core.versionString());
     try std.testing.expectEqual(@as(i32, 42), core.ping(19, 23));
 
@@ -540,6 +556,10 @@ test "CoreApi loads FPC 3.2.4 gekkahima_core.dll ABI v3 and verifies storage rou
     try core.initCore(tmp_appdata, null, false);
     try std.testing.expect(core.storageUsesSqlite());
 
+    const rel_url = try core.getReleaseUrl();
+    defer rel_url.deinit();
+    try std.testing.expectEqualStrings("https://github.com/ntlinhkana/VH_Launcher/releases", rel_url.slice());
+
     try core.setUiState("last-view-mode", "game");
     const got_view = (try core.getUiState("last-view-mode")).?;
     defer got_view.deinit();
@@ -553,4 +573,10 @@ test "CoreApi loads FPC 3.2.4 gekkahima_core.dll ABI v3 and verifies storage rou
     const hist = try core.getPatchHistoryJson(null);
     defer hist.deinit();
     try std.testing.expect(hist.slice().len >= 2);
+
+    const sample_catalog = "[{\"id\":\"1\",\"slug\":\"dreaminher\",\"title\":\"Dreamin' Her - 夢を見る\",\"description\":\"Việt hóa\",\"releaseState\":\"Release\",\"engineProfileId\":\"renpy\"}]";
+    try core.setUiState("cached-catalog-json", sample_catalog);
+    const got_cached = (try core.getUiState("cached-catalog-json")).?;
+    defer got_cached.deinit();
+    try std.testing.expectEqualStrings(sample_catalog, got_cached.slice());
 }

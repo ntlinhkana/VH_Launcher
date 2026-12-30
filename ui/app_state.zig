@@ -139,6 +139,75 @@ pub const HitTarget = struct {
     hand_cursor: bool = true,
 };
 
+pub fn isFocusable(kind: HitKind) bool {
+    return switch (kind) {
+        .none, .caption_min, .caption_max, .caption_close => false,
+        else => true,
+    };
+}
+
+pub fn hasTooltip(kind: HitKind) bool {
+    return kind == .title_refresh or kind == .title_settings or kind == .detail_exe_picker;
+}
+
+pub fn isTooltipAnchorVisible(kind: HitKind, rect: d2d.Rect, tb_h: f32, win_h: f32, screen: Screen) bool {
+    if (kind == .detail_exe_picker) {
+        if (screen != .detail) return false;
+        if (rect.y + rect.h <= tb_h or rect.y >= win_h) return false;
+    }
+    return true;
+}
+
+pub fn formatConfirmUninstallUtf16(title: []const u8, out_w: *[512:0]u16) [*:0]const u16 {
+    const fallback_w = std.unicode.utf8ToUtf16LeStringLiteral("Bạn có chắc muốn gỡ bản Việt hóa này?\n\nỨng dụng sẽ khôi phục tệp gốc của game từ bản sao lưu.");
+    var utf8_buf: [512]u8 = undefined;
+    const msg_utf8 = std.fmt.bufPrint(
+        &utf8_buf,
+        "Bạn có chắc muốn gỡ bản Việt hóa của \"{s}\"?\n\nỨng dụng sẽ khôi phục tệp gốc của game từ bản sao lưu.",
+        .{title},
+    ) catch return fallback_w;
+    const wlen = std.unicode.utf8ToUtf16Le(out_w, msg_utf8) catch return fallback_w;
+    if (wlen == 0) return fallback_w;
+    out_w[wlen] = 0;
+    return out_w;
+}
+
+pub fn clampTooltipRect(anchor: d2d.Rect, tip_w: f32, tip_h: f32, win_w: f32, win_h: f32) d2d.Rect {
+    const pad: f32 = 10.0;
+    const min_y: f32 = 46.0;
+    const max_x = @max(pad, win_w - tip_w - pad);
+    const max_y = @max(min_y, win_h - tip_h - pad);
+    const ideal_x = anchor.x + (anchor.w - tip_w) * 0.5;
+    const rx = std.math.clamp(ideal_x, pad, max_x);
+    var ry = anchor.y + anchor.h + 8.0;
+    if (ry + tip_h > win_h - pad and anchor.y - tip_h - 8.0 >= min_y) {
+        ry = anchor.y - tip_h - 8.0;
+    }
+    ry = std.math.clamp(ry, min_y, max_y);
+    return .{ .x = rx, .y = ry, .w = tip_w, .h = tip_h };
+}
+
+pub fn friendlyEngineName(raw: []const u8) []const u8 {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    if (trimmed.len == 0 or std.ascii.eqlIgnoreCase(trimmed, "native")) return "Mặc định";
+    var lower_buf: [64]u8 = undefined;
+    const n = @min(trimmed.len, lower_buf.len);
+    for (0..n) |i| lower_buf[i] = std.ascii.toLower(trimmed[i]);
+    const low = lower_buf[0..n];
+    if (std.mem.indexOf(u8, low, "renpy") != null or std.mem.indexOf(u8, low, "ren'py") != null) return "Ren'Py";
+    if (std.mem.indexOf(u8, low, "unity") != null) return "Unity";
+    if (std.mem.indexOf(u8, low, "kirikiri") != null or std.mem.indexOf(u8, low, "krkr") != null) return "KiriKiri";
+    if (std.mem.indexOf(u8, low, "rpgmaker") != null or std.mem.indexOf(u8, low, "rpgmv") != null or std.mem.indexOf(u8, low, "rpgmz") != null) return "RPG Maker";
+    if (std.mem.indexOf(u8, low, "unreal") != null) return "Unreal Engine";
+    if (std.mem.indexOf(u8, low, "godot") != null) return "Godot";
+    if (std.mem.indexOf(u8, low, "bgi") != null or std.mem.indexOf(u8, low, "ethornell") != null) return "BGI / Ethornell";
+    if (std.mem.indexOf(u8, low, "artemis") != null) return "Artemis Engine";
+    if (std.mem.indexOf(u8, low, "siglus") != null) return "SiglusEngine";
+    if (std.mem.indexOf(u8, low, "yuris") != null or std.mem.indexOf(u8, low, "yu-ris") != null) return "YU-RIS";
+    if (std.mem.indexOf(u8, low, "qlie") != null) return "QLIE";
+    return trimmed;
+}
+
 pub fn parseReleaseState(raw: []const u8) ReleaseState {
     if (std.ascii.eqlIgnoreCase(raw, "Beta")) return .beta;
     if (std.ascii.eqlIgnoreCase(raw, "Coming Soon") or std.ascii.eqlIgnoreCase(raw, "ComingSoon")) return .coming_soon;
@@ -204,6 +273,7 @@ pub fn fallbackMotifForSlug(slug: []const u8, idx: usize) cover_art.CoverMotif {
 pub const AppState = struct {
     tokens: lua_host.ThemeTokens = .{},
     core_version: FixedStr(64) = .{},
+    release_url: FixedStr(256) = .{},
     is_portable: bool = true,
     storage_uses_sqlite: bool = true,
 
@@ -222,6 +292,8 @@ pub const AppState = struct {
     initial_catalog_loaded: bool = false,
     catalog_gen: u64 = 0,
     catalog_error: FixedStr(256) = .{},
+    offline_mode: bool = false,
+    offline_notice: FixedStr(256) = .{},
 
     history: [MAX_HISTORY]LiveHistoryItem = @splat(.{}),
     history_count: usize = 0,
@@ -276,6 +348,12 @@ pub const AppState = struct {
     mouse_inside: bool = false,
     hover_kind: HitKind = .none,
     hover_index: usize = 0,
+    hover_elapsed: f32 = 0.0,
+    pressed_kind: HitKind = .none,
+    pressed_index: usize = 0,
+    focus_kind: HitKind = .none,
+    focus_index: usize = 0,
+    kb_focus_visible: bool = false,
     dragging_stage: bool = false,
     drag_moved: bool = false,
     drag_start_x: f32 = 0.0,
@@ -295,6 +373,7 @@ pub const AppState = struct {
             .tokens = tokens,
         };
         s.core_version.set(core_ver);
+        s.release_url.set("https://github.com/ntlinhkana/VH_Launcher/releases");
         return s;
     }
 
@@ -481,11 +560,17 @@ pub const AppState = struct {
         if (self.game_count <= 1) return;
         const cur_target: i32 = @intFromFloat(@round(self.track_spring.target));
         if (self.game_count == 2) {
-            const next = if (cur_target == 0) @as(i32, 1) else @as(i32, 0);
+            const next = std.math.clamp(cur_target + delta, 0, 1);
             self.track_spring.target = @floatFromInt(next);
+            if (self.focus_kind == .card) self.focus_index = @intCast(next);
             return;
         }
-        self.track_spring.target = @floatFromInt(cur_target + delta);
+        const next_t = cur_target + delta;
+        self.track_spring.target = @floatFromInt(next_t);
+        if (self.focus_kind == .card) {
+            const n_i32: i32 = @intCast(self.game_count);
+            self.focus_index = @intCast(@mod(next_t, n_i32));
+        }
     }
 
     pub fn focusGameIndex(self: *AppState, idx: usize) void {
@@ -506,6 +591,8 @@ pub const AppState = struct {
         self.settings_spring.target = 0.0;
         self.detail_scroll.snap(0.0);
         self.pivot_initialized = false;
+        self.focus_kind = .none;
+        self.focus_index = 0;
     }
 
     pub fn closeDetailToHome(self: *AppState) void {
@@ -513,6 +600,8 @@ pub const AppState = struct {
         self.detail_spring.target = 0.0;
         self.settings_spring.target = 0.0;
         self.detail_scroll.target = 0.0;
+        self.focus_kind = .none;
+        self.focus_index = 0;
     }
 
     pub fn openSettings(self: *AppState) void {
@@ -523,6 +612,8 @@ pub const AppState = struct {
             self.screen = .settings;
             self.settings_scroll.snap(0.0);
             self.settings_spring.target = 1.0;
+            self.focus_kind = .none;
+            self.focus_index = 0;
         }
     }
 
@@ -530,6 +621,8 @@ pub const AppState = struct {
         if (self.screen != .settings) return;
         self.screen = if (self.prev_screen == .detail) .detail else .home;
         self.settings_spring.target = 0.0;
+        self.focus_kind = .none;
+        self.focus_index = 0;
     }
 
     pub fn clearHits(self: *AppState) void {
@@ -555,6 +648,51 @@ pub const AppState = struct {
             if (h.rect.contains(px, py)) return h;
         }
         return .{};
+    }
+
+    pub fn isPressed(self: *const AppState, kind: HitKind, index: usize) bool {
+        return self.pressed_kind == kind and self.pressed_index == index and
+            self.hover_kind == kind and self.hover_index == index;
+    }
+
+    pub fn focusedHit(self: *const AppState) ?HitTarget {
+        if (self.focus_kind == .none) return null;
+        for (0..self.hit_count) |i| {
+            const h = self.hits[i];
+            if (h.kind == self.focus_kind and h.index == self.focus_index) return h;
+        }
+        return null;
+    }
+
+    pub fn moveFocus(self: *AppState, delta: i32) bool {
+        var idxs: [64]usize = undefined;
+        var count: usize = 0;
+        var cur_pos: ?usize = null;
+        for (0..self.hit_count) |i| {
+            const h = self.hits[i];
+            if (!isFocusable(h.kind)) continue;
+            if (h.kind == self.focus_kind and h.index == self.focus_index) {
+                cur_pos = count;
+            }
+            idxs[count] = i;
+            count += 1;
+        }
+        if (count == 0) {
+            self.focus_kind = .none;
+            self.focus_index = 0;
+            return false;
+        }
+        const next_pos: usize = if (cur_pos) |p| blk: {
+            if (delta < 0) {
+                break :blk if (p == 0) count - 1 else p - 1;
+            } else {
+                break :blk (p + 1) % count;
+            }
+        } else if (delta < 0) count - 1 else 0;
+        const target = self.hits[idxs[next_pos]];
+        self.focus_kind = target.kind;
+        self.focus_index = target.index;
+        return true;
     }
 
     pub fn blendedPalette(self: *const AppState) Palette {
@@ -685,6 +823,113 @@ pub const AppState = struct {
         };
         if (self.toast_spring.step(dt, toast_cfg)) active = true;
 
+        if (hasTooltip(self.hover_kind) and self.pressed_kind == .none and self.hover_elapsed < 0.45) {
+            self.hover_elapsed += dt;
+            active = true;
+        }
+
         return active;
     }
 };
+
+test "isPressed cancels when pointer drags off target" {
+    var app = AppState.init(.{}, "test");
+    app.pressed_kind = .detail_uninstall_btn;
+    app.pressed_index = 1;
+    app.hover_kind = .detail_uninstall_btn;
+    app.hover_index = 1;
+    try std.testing.expect(app.isPressed(.detail_uninstall_btn, 1));
+    try std.testing.expect(!app.isPressed(.detail_uninstall_btn, 0));
+
+    app.hover_kind = .none;
+    try std.testing.expect(!app.isPressed(.detail_uninstall_btn, 1));
+}
+
+test "moveFocus cycles focusable hits, skips captions, and recovers after screen change" {
+    var app = AppState.init(.{}, "test");
+    app.clearHits();
+    app.pushHit(.home_primary_cta, 0, .{ .x = 100, .y = 500, .w = 140, .h = 40 }, true);
+    app.pushHit(.home_detail_btn, 0, .{ .x = 260, .y = 500, .w = 108, .h = 40 }, true);
+    app.pushHit(.title_refresh, 0, .{ .x = 1060, .y = 4, .w = 34, .h = 32 }, true);
+    app.pushHit(.caption_close, 0, .{ .x = 1234, .y = 0, .w = 46, .h = 40 }, false);
+
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.home_primary_cta, app.focus_kind);
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.home_detail_btn, app.focus_kind);
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.title_refresh, app.focus_kind);
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.home_primary_cta, app.focus_kind);
+    try std.testing.expect(app.moveFocus(-1));
+    try std.testing.expectEqual(HitKind.title_refresh, app.focus_kind);
+
+    app.clearHits();
+    app.pushHit(.detail_back, 0, .{ .x = 44, .y = 54, .w = 104, .h = 34 }, true);
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.detail_back, app.focus_kind);
+    const fh = app.focusedHit().?;
+    try std.testing.expectEqual(HitKind.detail_back, fh.kind);
+}
+
+test "clampTooltipRect keeps tooltip inside viewport near right and bottom edges" {
+    const r = clampTooltipRect(.{ .x = 700, .y = 530, .w = 60, .h = 38 }, 280, 64, 780, 580);
+    try std.testing.expect(r.x >= 10.0);
+    try std.testing.expect(r.x + r.w <= 770.0);
+    try std.testing.expect(r.y >= 46.0);
+    try std.testing.expect(r.y + r.h <= 570.0);
+}
+
+test "friendlyEngineName maps raw ids cleanly" {
+    try std.testing.expectEqualStrings("Ren'Py", friendlyEngineName("renpy"));
+    try std.testing.expectEqualStrings("Ren'Py", friendlyEngineName("renpy-8"));
+    try std.testing.expectEqualStrings("Unity", friendlyEngineName("unity"));
+    try std.testing.expectEqualStrings("KiriKiri", friendlyEngineName("kirikiri"));
+    try std.testing.expectEqualStrings("RPG Maker", friendlyEngineName("rpgmaker"));
+    try std.testing.expectEqualStrings("Mặc định", friendlyEngineName(""));
+    try std.testing.expectEqualStrings("CustomEngine", friendlyEngineName("CustomEngine"));
+}
+
+test "stepCarousel clamps cleanly for 2 games" {
+    var app = AppState.init(.{}, "test");
+    app.game_count = 2;
+    app.track_spring.snap(0.0);
+    app.stepCarousel(-1);
+    try std.testing.expectEqual(@as(f32, 0.0), app.track_spring.target);
+    app.stepCarousel(1);
+    try std.testing.expectEqual(@as(f32, 1.0), app.track_spring.target);
+    app.stepCarousel(1);
+    try std.testing.expectEqual(@as(f32, 1.0), app.track_spring.target);
+    app.stepCarousel(-1);
+    try std.testing.expectEqual(@as(f32, 0.0), app.track_spring.target);
+}
+
+test "formatConfirmUninstallUtf16 falls back cleanly on invalid truncated UTF-8" {
+    var buf: [512:0]u16 = @splat(0);
+    const ok_ptr = formatConfirmUninstallUtf16("Dreamin' Her", &buf);
+    try std.testing.expect(std.mem.len(ok_ptr) > 10);
+
+    const bad_utf8 = [_]u8{ 'A', 'B', 0xE1, 0xBB };
+    const fb_ptr = formatConfirmUninstallUtf16(&bad_utf8, &buf);
+    try std.testing.expect(std.mem.len(fb_ptr) > 10);
+}
+
+test "isTooltipAnchorVisible hides off-screen detail_exe_picker and shows titlebar anchors" {
+    try std.testing.expect(isTooltipAnchorVisible(.title_refresh, .{ .x = 1000, .y = 4, .w = 34, .h = 32 }, 40.0, 800.0, .home));
+    try std.testing.expect(isTooltipAnchorVisible(.detail_exe_picker, .{ .x = 44, .y = 260, .w = 320, .h = 38 }, 40.0, 800.0, .detail));
+    try std.testing.expect(!isTooltipAnchorVisible(.detail_exe_picker, .{ .x = 44, .y = -10, .w = 320, .h = 38 }, 40.0, 800.0, .detail));
+    try std.testing.expect(!isTooltipAnchorVisible(.detail_exe_picker, .{ .x = 44, .y = 810, .w = 320, .h = 38 }, 40.0, 800.0, .detail));
+    try std.testing.expect(!isTooltipAnchorVisible(.detail_exe_picker, .{ .x = 44, .y = 260, .w = 320, .h = 38 }, 40.0, 800.0, .settings));
+}
+
+test "stepCarousel syncs focused card index when a card holds keyboard focus" {
+    var app = AppState.init(.{}, "test");
+    app.game_count = 2;
+    app.track_spring.snap(0.0);
+    app.focus_kind = .card;
+    app.focus_index = 0;
+    app.stepCarousel(1);
+    try std.testing.expectEqual(@as(usize, 1), app.focus_index);
+    app.stepCarousel(-1);
+    try std.testing.expectEqual(@as(usize, 0), app.focus_index);
+}

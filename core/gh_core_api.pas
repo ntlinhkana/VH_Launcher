@@ -74,6 +74,9 @@ function gh_core_fetch_cover_file(
   url_utf8: PAnsiChar;
   out_path, out_err: PPAnsiChar
 ): Int32; cdecl;
+function gh_core_get_release_url(
+  out_url, out_err: PPAnsiChar
+): Int32; cdecl;
 
 implementation
 
@@ -577,12 +580,16 @@ end;
 
 function gh_core_get_portable_update_info_json(current_ver_utf8: PAnsiChar; out_json, out_err: PPAnsiChar): Int32; cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_get_portable_update_info_json';{$ENDIF}
 var
+  Cfg: TLauncherConfig;
   OutJson, ErrMsg: UTF8String;
 begin
   try
     if out_json <> nil then out_json^ := nil;
     if out_err <> nil then out_err^ := nil;
-    if not GhGetPortableUpdateInfoJson(CStrToUtf8(current_ver_utf8), OutJson, ErrMsg) then
+    if not LoadCurrentConfig(Cfg, ErrMsg) then
+      Cfg := GhDefaultLauncherConfig;
+    ErrMsg := '';
+    if not GhGetPortableUpdateInfoJson(Cfg, CStrToUtf8(current_ver_utf8), OutJson, ErrMsg) then
     begin
       SetOutStr(out_err, ErrMsg);
       Exit(GH_ERR_NETWORK);
@@ -600,12 +607,16 @@ function gh_core_install_portable_update_json(
   out_json, out_err: PPAnsiChar
 ): Int32; cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_install_portable_update_json';{$ENDIF}
 var
+  Cfg: TLauncherConfig;
   OutJson, ErrMsg: UTF8String;
 begin
   try
     if out_json <> nil then out_json^ := nil;
     if out_err <> nil then out_err^ := nil;
-    if not GhInstallPortableUpdate(CStrToUtf8(current_ver_utf8), cancel_flag, OutJson, ErrMsg) then
+    if not LoadCurrentConfig(Cfg, ErrMsg) then
+      Cfg := GhDefaultLauncherConfig;
+    ErrMsg := '';
+    if not GhInstallPortableUpdate(Cfg, CStrToUtf8(current_ver_utf8), cancel_flag, OutJson, ErrMsg) then
     begin
       SetOutStr(out_err, ErrMsg);
       Exit(GH_ERR_IO);
@@ -695,6 +706,25 @@ begin
     Result := GH_OK;
   except
     on E: Exception do begin SetOutStr(out_err, UTF8String(E.Message)); Result := GH_ERR_NETWORK; end;
+  end;
+end;
+
+function gh_core_get_release_url(
+  out_url, out_err: PPAnsiChar
+): Int32; cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_get_release_url';{$ENDIF}
+var
+  Cfg: TLauncherConfig;
+  ErrMsg: UTF8String;
+begin
+  try
+    if out_url <> nil then out_url^ := nil;
+    if out_err <> nil then out_err^ := nil;
+    if not LoadCurrentConfig(Cfg, ErrMsg) then
+      Cfg := GhDefaultLauncherConfig;
+    SetOutStr(out_url, GhResolveReleasesPageUrl(Cfg));
+    Result := GH_OK;
+  except
+    on E: Exception do begin SetOutStr(out_err, UTF8String(E.Message)); Result := GH_ERR_IO; end;
   end;
 end;
 

@@ -143,6 +143,8 @@ extern "user32" fn BeginPaint(hWnd: HWND, lpPaint: *PAINTSTRUCT) callconv(.winap
 extern "user32" fn EndPaint(hWnd: HWND, lpPaint: *const PAINTSTRUCT) callconv(.winapi) BOOL;
 extern "user32" fn SetWindowLongPtrW(hWnd: HWND, nIndex: i32, dwNewLong: isize) callconv(.winapi) isize;
 extern "user32" fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) callconv(.winapi) isize;
+extern "user32" fn MessageBoxW(hWnd: HWND, lpText: [*:0]const u16, lpCaption: [*:0]const u16, uType: UINT) callconv(.winapi) i32;
+extern "user32" fn GetKeyState(nVirtKey: i32) callconv(.winapi) i16;
 
 const COINIT_APARTMENTTHREADED: DWORD = 0x2;
 const CS_HREDRAW: UINT = 0x0002;
@@ -170,6 +172,10 @@ const STD_OUTPUT_HANDLE: DWORD = 0xFFFFFFF5;
 const LOAD_LIBRARY_SEARCH_APPLICATION_DIR: DWORD = 0x00000200;
 const LOAD_LIBRARY_SEARCH_SYSTEM32: DWORD = 0x00000800;
 const CP_UTF8: UINT = 65001;
+const MB_YESNO: UINT = 0x00000004;
+const MB_ICONWARNING: UINT = 0x00000030;
+const MB_DEFBUTTON2: UINT = 0x00000100;
+const IDYES: i32 = 6;
 
 const FnSetDefaultDllDirectories = *const fn (DWORD) callconv(.winapi) BOOL;
 
@@ -218,11 +224,17 @@ const HTBOTTOM: LRESULT = 15;
 const HTBOTTOMLEFT: LRESULT = 16;
 const HTBOTTOMRIGHT: LRESULT = 17;
 
+const VK_TAB: WPARAM = 0x09;
 const VK_RETURN: WPARAM = 0x0D;
+const VK_SHIFT_I32: i32 = 0x10;
 const VK_ESCAPE: WPARAM = 0x1B;
 const VK_SPACE: WPARAM = 0x20;
+const VK_PRIOR: WPARAM = 0x21;
+const VK_NEXT: WPARAM = 0x22;
 const VK_LEFT: WPARAM = 0x25;
+const VK_UP: WPARAM = 0x26;
 const VK_RIGHT: WPARAM = 0x27;
+const VK_DOWN: WPARAM = 0x28;
 const VK_F5: WPARAM = 0x74;
 const VK_F9: WPARAM = 0x78;
 
@@ -431,6 +443,15 @@ const ShellCtx = struct {
         }
     }
 
+    fn confirmUninstall(self: *ShellCtx, idx: usize) bool {
+        if (idx >= self.app.game_count) return false;
+        const gm = &self.app.games[idx];
+        var msg_w: [512:0]u16 = @splat(0);
+        const msg_ptr = state.formatConfirmUninstallUtf16(gm.title.slice(), &msg_w);
+        const cap_w = std.unicode.utf8ToUtf16LeStringLiteral("Xác nhận gỡ bản Việt hóa");
+        return MessageBoxW(self.hwnd, msg_ptr, cap_w, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
+    }
+
     fn startRealUninstall(self: *ShellCtx, idx: usize) void {
         if (idx >= self.app.game_count or self.app.op_active) return;
         const gm = &self.app.games[idx];
@@ -490,6 +511,7 @@ const ShellCtx = struct {
                     self.app.catalog_error.clear();
                     self.app.is_portable = ev.is_portable;
                     self.app.storage_uses_sqlite = ev.uses_sqlite;
+                    if (ev.release_url.len > 0) self.app.release_url.set(ev.release_url.slice());
                     self.app.refresh_spinner.finish();
 
                     if (!self.app.initial_catalog_loaded and ev.saved_backdrop.len > 0) {
@@ -503,20 +525,44 @@ const ShellCtx = struct {
                     if (ev.history_json_buf) |hj| {
                         core_worker.applyHistoryJson(&self.app, hj);
                     }
+                    var applied = false;
                     if (ev.json_buf) |gj| {
                         const g_ptr: ?*d2d.Gfx = if (self.gfx != null) &self.gfx.? else null;
-                        core_worker.applyGamesJson(&self.app, g_ptr, w, gj, ev.saved_dirs_json_buf);
+                        applied = core_worker.applyGamesJson(&self.app, g_ptr, w, gj, ev.saved_dirs_json_buf);
                     }
-                    if (!self.app.initial_catalog_loaded) {
-                        self.app.initial_catalog_loaded = true;
-                        if (ev.last_game_id.len > 0) {
-                            if (self.app.findGameIndexById(ev.last_game_id.slice())) |gi| {
-                                self.app.track_spring.snap(@floatFromInt(gi));
+                    if (ev.from_cache) {
+                        if (!applied and self.app.game_count == 0) {
+                            self.app.offline_mode = false;
+                            self.app.catalog_error.set(ev.str_a.slice());
+                            self.app.showToast(ev.str_a.slice());
+                        } else {
+                            self.app.offline_mode = true;
+                            self.app.offline_notice.set(ev.str_a.slice());
+                            if (!self.app.initial_catalog_loaded) {
+                                self.app.initial_catalog_loaded = true;
+                                if (ev.last_game_id.len > 0) {
+                                    if (self.app.findGameIndexById(ev.last_game_id.slice())) |gi| {
+                                        self.app.track_spring.snap(@floatFromInt(gi));
+                                    }
+                                }
+                            } else if (was_manual) {
+                                self.app.showToast("Không có kết nối — đang hiển thị danh sách đã lưu.");
                             }
                         }
-                    } else if (was_manual) {
-                        self.app.triggerRefreshSettle();
-                        self.app.showToast("Đã cập nhật danh sách game.");
+                    } else {
+                        self.app.offline_mode = false;
+                        self.app.offline_notice.clear();
+                        if (!self.app.initial_catalog_loaded) {
+                            self.app.initial_catalog_loaded = true;
+                            if (ev.last_game_id.len > 0) {
+                                if (self.app.findGameIndexById(ev.last_game_id.slice())) |gi| {
+                                    self.app.track_spring.snap(@floatFromInt(gi));
+                                }
+                            }
+                        } else if (was_manual) {
+                            self.app.triggerRefreshSettle();
+                            self.app.showToast("Đã cập nhật danh sách game.");
+                        }
                     }
                     self.ensureAnimRunning();
                 },
@@ -527,6 +573,7 @@ const ShellCtx = struct {
                     self.app.refresh_spinner.finish();
                     self.app.is_portable = ev.is_portable;
                     self.app.storage_uses_sqlite = ev.uses_sqlite;
+                    if (ev.release_url.len > 0) self.app.release_url.set(ev.release_url.slice());
                     if (ev.history_json_buf) |hj| {
                         core_worker.applyHistoryJson(&self.app, hj);
                     }
@@ -706,7 +753,9 @@ const ShellCtx = struct {
                 }
             },
             .detail_uninstall_btn => {
-                self.startRealUninstall(idx);
+                if (self.confirmUninstall(idx)) {
+                    self.startRealUninstall(idx);
+                }
             },
             .detail_exe_picker => {
                 if (idx >= self.app.game_count or self.app.op_active) return;
@@ -773,7 +822,11 @@ const ShellCtx = struct {
                 }
             },
             .settings_open_releases => {
-                _ = d2d.winOpenUrl("https://github.com/hian699/VH_Launcher/releases");
+                const url_c = if (self.app.release_url.len > 0)
+                    self.app.release_url.cstr()
+                else
+                    "https://github.com/ntlinhkana/VH_Launcher/releases";
+                _ = d2d.winOpenUrl(url_c);
                 self.app.showToast("Đang mở trang tải xuống trên trình duyệt...");
                 self.ensureAnimRunning();
             },
@@ -1018,6 +1071,7 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                 }
 
                 if (prev_kind != hit.kind or prev_idx != hit.index) {
+                    c.app.hover_elapsed = 0.0;
                     c.ensureAnimRunning();
                 } else if (hit.kind == .card or hit.kind == .chevron_left or hit.kind == .chevron_right or
                     hit.kind == .home_primary_cta or hit.kind == .home_detail_btn or hit.kind == .detail_exe_picker or
@@ -1031,13 +1085,20 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
 
         WM_CAPTURECHANGED => {
             if (ctx) |c| {
+                var changed = false;
+                if (c.app.pressed_kind != .none) {
+                    c.app.pressed_kind = .none;
+                    c.app.pressed_index = 0;
+                    changed = true;
+                }
                 if (c.app.dragging_stage) {
                     c.app.dragging_stage = false;
                     var snap_t = @round(c.app.track_spring.value);
                     if (c.app.game_count == 2) snap_t = std.math.clamp(snap_t, 0.0, 1.0);
                     c.app.track_spring.target = snap_t;
-                    c.ensureAnimRunning();
+                    changed = true;
                 }
+                if (changed) c.ensureAnimRunning();
                 return 0;
             }
         },
@@ -1047,6 +1108,7 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                 c.tracking_mouse = false;
                 c.app.mouse_inside = false;
                 c.app.hover_kind = .none;
+                c.app.hover_elapsed = 0.0;
                 c.app.tilt_x_spring.target = 0.0;
                 c.app.tilt_y_spring.target = 0.0;
                 c.ensureAnimRunning();
@@ -1060,8 +1122,12 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                 const my = @as(f32, @floatFromInt(hiwordSigned(lparam))) / c.app.dpi_scale;
                 c.app.mouse_x = mx;
                 c.app.mouse_y = my;
+                c.app.kb_focus_visible = false;
+                c.app.hover_elapsed = 0.0;
 
                 const hit = c.app.hitTest(mx, my);
+                c.app.hover_kind = hit.kind;
+                c.app.hover_index = hit.index;
                 const tb_h: f32 = @floatFromInt(c.app.tokens.titlebar_height);
 
                 if (c.app.screen == .home and c.app.game_count > 1 and c.app.detail_spring.value < 0.15 and my > tb_h and
@@ -1073,26 +1139,45 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                     c.app.drag_last_x = mx;
                     c.app.drag_start_track = c.app.track_spring.value;
                     c.app.drag_velocity_cards = 0.0;
+                    c.app.pressed_kind = hit.kind;
+                    c.app.pressed_index = hit.index;
                     c.app.vel_tracker.reset();
                     c.app.vel_tracker.add(c.app.track_spring.value, c.nowSec());
                     _ = SetCapture(hwnd);
                     return 0;
                 }
 
-                c.dispatchClick(hit);
+                if (hit.kind != .none) {
+                    c.app.pressed_kind = hit.kind;
+                    c.app.pressed_index = hit.index;
+                    _ = SetCapture(hwnd);
+                    c.requestRedraw();
+                }
                 return 0;
             }
         },
 
         WM_LBUTTONUP => {
             if (ctx) |c| {
+                const mx = @as(f32, @floatFromInt(lowordSigned(lparam))) / c.app.dpi_scale;
+                const my = @as(f32, @floatFromInt(hiwordSigned(lparam))) / c.app.dpi_scale;
+                c.app.mouse_x = mx;
+                c.app.mouse_y = my;
+                c.app.kb_focus_visible = false;
+                c.app.hover_elapsed = 0.0;
+
                 if (c.app.dragging_stage) {
-                    _ = ReleaseCapture();
+                    const pk = c.app.pressed_kind;
+                    const pi = c.app.pressed_index;
                     c.app.dragging_stage = false;
-                    const mx = @as(f32, @floatFromInt(lowordSigned(lparam))) / c.app.dpi_scale;
-                    const my = @as(f32, @floatFromInt(hiwordSigned(lparam))) / c.app.dpi_scale;
+                    c.app.pressed_kind = .none;
+                    c.app.pressed_index = 0;
+                    _ = ReleaseCapture();
                     if (!c.app.drag_moved) {
-                        c.dispatchClick(c.app.hitTest(mx, my));
+                        const up_hit = c.app.hitTest(mx, my);
+                        if (up_hit.kind != .none and up_hit.kind == pk and up_hit.index == pi) {
+                            c.dispatchClick(up_hit);
+                        }
                     } else {
                         const release_vel = c.app.vel_tracker.velocity(c.nowSec());
                         var projected = c.app.track_spring.value + std.math.clamp(release_vel * 0.22, -1.2, 1.2);
@@ -1101,6 +1186,23 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                         c.app.track_spring.target = projected;
                         c.app.track_spring.velocity = std.math.clamp(release_vel, -8.0, 8.0);
                         c.ensureAnimRunning();
+                    }
+                    return 0;
+                }
+
+                if (c.app.pressed_kind != .none) {
+                    const pk = c.app.pressed_kind;
+                    const pi = c.app.pressed_index;
+                    c.app.pressed_kind = .none;
+                    c.app.pressed_index = 0;
+                    _ = ReleaseCapture();
+                    const up_hit = c.app.hitTest(mx, my);
+                    c.app.hover_kind = up_hit.kind;
+                    c.app.hover_index = up_hit.index;
+                    if (up_hit.kind == pk and up_hit.index == pi) {
+                        c.dispatchClick(up_hit);
+                    } else {
+                        c.requestRedraw();
                     }
                     return 0;
                 }
@@ -1146,6 +1248,48 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
         WM_KEYDOWN => {
             if (ctx) |c| {
                 switch (wparam) {
+                    VK_TAB => {
+                        const shift = (GetKeyState(VK_SHIFT_I32) & @as(i16, -32768)) != 0;
+                        c.app.kb_focus_visible = true;
+                        if (c.app.moveFocus(if (shift) -1 else 1)) {
+                            if (c.app.focusedHit()) |fh| {
+                                const is_fixed_chrome = fh.kind == .title_refresh or fh.kind == .title_settings or fh.kind == .detail_back;
+                                if (!is_fixed_chrome) {
+                                    const tb_h: f32 = @floatFromInt(c.app.tokens.titlebar_height);
+                                    if (c.app.screen == .detail and c.app.detail_max_scroll > 0.0) {
+                                        if (fh.rect.y < tb_h + 12.0) {
+                                            c.app.detail_scroll.target = std.math.clamp(c.app.detail_scroll.target - ((tb_h + 24.0) - fh.rect.y), 0.0, c.app.detail_max_scroll);
+                                        } else if (fh.rect.y + fh.rect.h > c.app.dip_h - 16.0) {
+                                            c.app.detail_scroll.target = std.math.clamp(c.app.detail_scroll.target + ((fh.rect.y + fh.rect.h) - (c.app.dip_h - 24.0)), 0.0, c.app.detail_max_scroll);
+                                        }
+                                    } else if (c.app.screen == .settings and c.app.settings_max_scroll > 0.0) {
+                                        if (fh.rect.y < tb_h + 12.0) {
+                                            c.app.settings_scroll.target = std.math.clamp(c.app.settings_scroll.target - ((tb_h + 24.0) - fh.rect.y), 0.0, c.app.settings_max_scroll);
+                                        } else if (fh.rect.y + fh.rect.h > c.app.dip_h - 16.0) {
+                                            c.app.settings_scroll.target = std.math.clamp(c.app.settings_scroll.target + ((fh.rect.y + fh.rect.h) - (c.app.dip_h - 24.0)), 0.0, c.app.settings_max_scroll);
+                                        }
+                                    }
+                                }
+                            }
+                            c.ensureAnimRunning();
+                        }
+                    },
+                    VK_UP, VK_DOWN, VK_PRIOR, VK_NEXT => {
+                        const page_step = @max(180.0, c.app.dip_h - 140.0);
+                        const delta: f32 = switch (wparam) {
+                            VK_UP => -90.0,
+                            VK_DOWN => 90.0,
+                            VK_PRIOR => -page_step,
+                            else => page_step,
+                        };
+                        if (c.app.screen == .detail and c.app.detail_max_scroll > 0.0) {
+                            c.app.detail_scroll.target = std.math.clamp(c.app.detail_scroll.target + delta, 0.0, c.app.detail_max_scroll);
+                            c.ensureAnimRunning();
+                        } else if (c.app.screen == .settings and c.app.settings_max_scroll > 0.0) {
+                            c.app.settings_scroll.target = std.math.clamp(c.app.settings_scroll.target + delta, 0.0, c.app.settings_max_scroll);
+                            c.ensureAnimRunning();
+                        }
+                    },
                     VK_LEFT => {
                         if (c.app.screen == .home and c.app.game_count > 1) {
                             c.app.stepCarousel(-1);
@@ -1159,7 +1303,11 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                         }
                     },
                     VK_RETURN, VK_SPACE => {
-                        if (c.app.screen == .home and c.app.game_count > 0) {
+                        if (c.app.kb_focus_visible) {
+                            if (c.app.focusedHit()) |fh| {
+                                c.dispatchClick(fh);
+                            }
+                        } else if (c.app.screen == .home and c.app.game_count > 0) {
                             c.openDetailAndLoadVersions(c.app.nearestIndex());
                         }
                     },
