@@ -135,7 +135,6 @@ function GhApiGetLatestPatch(
 function GhClientGamesToJson(const Games: TClientGameArray): UTF8String;
 function GhGameVersionsToJson(const Versions: TGameVersionArray): UTF8String;
 
-// Runtime mode & updater (installed silent Inno Setup OR atomic paired portable swap)
 procedure GhSetRuntimePortableMode(IsPortable: Boolean);
 function GhIsPortableRuntime: Boolean;
 function GhIsPortableExePath(const ExePath: UTF8String): Boolean;
@@ -1201,7 +1200,6 @@ begin
   Result := nil;
   Arr := ReleaseObj.Find('assets') as TJSONArray;
   if Arr = nil then Exit;
-  // Prefer true single-file portable executable (*_x64-portable.exe), with legacy *_x64-portable.zip fallback
   for I := 0 to Arr.Count - 1 do
   begin
     Item := Arr.Objects[I];
@@ -1329,7 +1327,6 @@ begin
 
     if not IsPortable then
     begin
-      // Installed mode: download Inno Setup x64 installer and launch silent atomic upgrade
       AssetObj := FindInstallerAsset(RelObj);
       if AssetObj = nil then
       begin
@@ -1392,7 +1389,6 @@ begin
       Exit;
     end;
 
-    // Portable mode: single-file *_x64-portable.exe atomic self-swap (or legacy *_x64-portable.zip fallback)
     AssetObj := FindPortableAsset(RelObj);
     if AssetObj = nil then
     begin

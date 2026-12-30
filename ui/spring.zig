@@ -6,9 +6,6 @@ pub const SpringConfig = struct {
     epsilon: f32 = 0.0006,
 };
 
-/// Exact closed-form analytical damped harmonic oscillator.
-/// Unconditionally stable and frame-rate invariant across 60Hz, 120Hz, 144Hz,
-/// 240Hz, and arbitrary OS frame hitches (zero Euler integration drift or bounce).
 pub const Spring = struct {
     value: f32 = 0.0,
     velocity: f32 = 0.0,
@@ -24,8 +21,6 @@ pub const Spring = struct {
         self.velocity = 0.0;
     }
 
-    /// Advances the spring analytically by `raw_dt` (clamped <= 0.05s).
-    /// Returns true while still moving; snaps cleanly to target at rest.
     pub fn step(self: *Spring, raw_dt: f32, cfg: SpringConfig) bool {
         const dt = std.math.clamp(raw_dt, 0.0001, 0.05);
         const x0 = self.value - self.target;
@@ -46,7 +41,6 @@ pub const Spring = struct {
         var v: f32 = 0.0;
 
         if (zeta < 0.9999) {
-            // Underdamped regime: x(t) = e^(-z*w0*t) * (c1*cos(wd*t) + c2*sin(wd*t))
             const wd = omega0 * @sqrt(@max(1.0 - zeta * zeta, 1e-6));
             const decay = @exp(-zeta * omega0 * dt);
             const c1 = x0;
@@ -56,14 +50,12 @@ pub const Spring = struct {
             x = decay * (c1 * cos_t + c2 * sin_t);
             v = decay * ((-zeta * omega0 * c1 + wd * c2) * cos_t + (-zeta * omega0 * c2 - wd * c1) * sin_t);
         } else if (zeta <= 1.0001) {
-            // Critically damped regime: x(t) = e^(-w0*t) * (c1 + c2*t)
             const decay = @exp(-omega0 * dt);
             const c1 = x0;
             const c2 = v0 + omega0 * x0;
             x = decay * (c1 + c2 * dt);
             v = decay * (c2 - omega0 * (c1 + c2 * dt));
         } else {
-            // Overdamped regime: x(t) = c1*e^(r1*t) + c2*e^(r2*t)
             const root = omega0 * @sqrt(@max(zeta * zeta - 1.0, 1e-6));
             const r1 = -zeta * omega0 + root;
             const r2 = -zeta * omega0 - root;
@@ -88,8 +80,6 @@ pub const Spring = struct {
     }
 };
 
-/// Fixed-capacity ring buffer with trimmed-median outlier rejection for frame `dt`.
-/// Eliminates single-frame Windows scheduler / DWM / wake-from-idle spikes.
 pub const DtSmoother = struct {
     const CAP = 5;
     ring: [CAP]f32 = @splat(1.0 / 60.0),
@@ -109,7 +99,6 @@ pub const DtSmoother = struct {
 
         var sorted: [CAP]f32 = undefined;
         for (0..self.count) |i| sorted[i] = self.ring[i];
-        // Insertion sort on <= 5 elements (O(1) bounded, zero allocation)
         for (1..self.count) |i| {
             const key = sorted[i];
             var j = i;
@@ -120,7 +109,6 @@ pub const DtSmoother = struct {
         }
 
         if (self.count >= 5) {
-            // Trimmed mean of middle 3 samples rejects both high and low outliers
             return (sorted[1] + sorted[2] + sorted[3]) / 3.0;
         } else if (self.count >= 3) {
             return sorted[self.count / 2];
@@ -129,8 +117,6 @@ pub const DtSmoother = struct {
     }
 };
 
-/// Time-windowed circular ring buffer + Ordinary Least Squares (OLS) slope estimator
-/// for smooth, glitch-free pointer drag/flick release velocity.
 pub const VelocityTracker = struct {
     const CAP = 12;
     const WINDOW_SEC: f64 = 0.095;
@@ -155,7 +141,6 @@ pub const VelocityTracker = struct {
         if (self.count < CAP) self.count += 1;
     }
 
-    /// Computes OLS velocity (units/sec) across samples inside the recent time window.
     pub fn velocity(self: *const VelocityTracker, now_sec: f64) f32 {
         if (self.count < 2) return 0.0;
 
@@ -194,15 +179,11 @@ pub const VelocityTracker = struct {
     }
 };
 
-/// Finite-state machine for the titlebar Refresh icon:
-/// `.idle -> .spinning -> .settling -> .idle`
-/// Smoothly ramps angular speed while fetching, then glides via analytical
-/// critically damped spring to the next full 2π revolution and snaps to 0 (0% idle CPU).
 pub const RefreshSpinner = struct {
     pub const Mode = enum { idle, spinning, settling };
 
     const TWO_PI: f32 = std.math.pi * 2.0;
-    const TARGET_SPEED: f32 = TWO_PI * 1.20; // 1.2 rotations/sec
+    const TARGET_SPEED: f32 = TWO_PI * 1.20;
 
     mode: Mode = .idle,
     angle: f32 = 0.0,
@@ -225,7 +206,6 @@ pub const RefreshSpinner = struct {
         if (self.mode != .spinning) return;
         const cur = @mod(self.angle, TWO_PI);
         const norm = if (cur < 0.0) cur + TWO_PI else cur;
-        // Finish at the next full turn; if almost done (< 0.32 turn left), allow one crisp turn
         const target_angle: f32 = if (TWO_PI - norm < TWO_PI * 0.32) TWO_PI * 2.0 else TWO_PI;
         self.settle_spring.value = norm;
         self.settle_spring.velocity = @max(self.ang_vel, TARGET_SPEED * 0.5);
@@ -237,14 +217,12 @@ pub const RefreshSpinner = struct {
         switch (self.mode) {
             .idle => return false,
             .spinning => {
-                // Smooth exponential ramp up to TARGET_SPEED
                 const blend = 1.0 - @exp(-11.0 * dt);
                 self.ang_vel = lerp(self.ang_vel, TARGET_SPEED, blend);
                 self.angle = @mod(self.angle + self.ang_vel * dt, TWO_PI);
                 return true;
             },
             .settling => {
-                // Critically damped settle to exact 0 mod 2π (k=110, c=2*sqrt(110)=20.98)
                 const cfg = SpringConfig{
                     .stiffness = 110.0,
                     .damping = 21.0,
@@ -298,8 +276,6 @@ pub fn lerp(a: f32, b: f32, t: f32) f32 {
     return a + (b - a) * t;
 }
 
-/// Perceptually smooth gamma-2.0 linear-light ARGB color interpolation
-/// (prevents dark muddy mid-tones when cross-fading luminous adaptive palettes).
 pub fn lerpArgb(a: u32, b: u32, t_in: f32) u32 {
     const t = clamp01(t_in);
     const aa: f32 = @floatFromInt((a >> 24) & 0xFF);
@@ -332,11 +308,11 @@ test "Analytical Spring converges cleanly and is frame-rate invariant across 60H
     const cfg = SpringConfig{ .stiffness = 185.0, .damping = 25.0 };
     var s60 = Spring.init(0.0);
     s60.target = 1.0;
-    for (0..18) |_| _ = s60.step(1.0 / 60.0, cfg); // 0.3s
+    for (0..18) |_| _ = s60.step(1.0 / 60.0, cfg);
 
     var s120 = Spring.init(0.0);
     s120.target = 1.0;
-    for (0..36) |_| _ = s120.step(1.0 / 120.0, cfg); // 0.3s
+    for (0..36) |_| _ = s120.step(1.0 / 120.0, cfg);
 
     try std.testing.expectApproxEqAbs(s60.value, s120.value, 0.0002);
     try std.testing.expectApproxEqAbs(s60.velocity, s120.velocity, 0.001);
@@ -354,7 +330,7 @@ test "DtSmoother rejects single-frame OS jitter spike" {
     _ = sm.push(0.0167);
     _ = sm.push(0.0166);
     _ = sm.push(0.0167);
-    const out = sm.push(0.0500); // OS hitch spike
+    const out = sm.push(0.0500);
     try std.testing.expect(out < 0.018);
 }
 

@@ -233,7 +233,6 @@ begin
   ErrMsg := '';
   RootData := nil;
   CleanText := JsonText;
-  // Strip UTF-8 BOM (EF BB BF) written by Notepad / PowerShell Set-Content -Encoding UTF8
   if (Length(CleanText) >= 3) and (CleanText[1] = #$EF) and (CleanText[2] = #$BB) and (CleanText[3] = #$BF) then
     Delete(CleanText, 1, 3);
   try
@@ -417,12 +416,10 @@ var
 begin
   Result := Default(TLauncherConfig);
 
-  // Author-controlled schemaVersion & engineProfiles always come from DefaultCfg
   Result.HasSchemaVersion := DefaultCfg.HasSchemaVersion;
   Result.SchemaVersion := DefaultCfg.SchemaVersion;
   Result.EngineProfiles := Copy(DefaultCfg.EngineProfiles);
 
-  // Merge games by numeric id: keep user note, vietnameseVersion, updatedAt; author-controlled metadata from default
   SetLength(UsedUser, Length(UserCfg.Games));
   for I := 0 to High(UsedUser) do UsedUser[I] := False;
 
@@ -739,7 +736,6 @@ begin
   else
   begin
     DefaultCfg := GhDefaultLauncherConfig;
-    // On a clean install with no bundled production config, seed initial user config from read-only template if present
     if not GhFileExists(TargetPath) then
     begin
       if GhFileExists(GhJoinPath(GhJoinPath(GhParentDir(GhGetExePath), 'config'), 'launcher.config.default.json')) and
@@ -754,7 +750,6 @@ begin
     end;
   end;
 
-  // Apply explicit build-time or environment API defaults over placeholder/empty fields
   if (not IsDefaultFallbackApiUrl(EnvOrCompiledUrl)) and
      ((not DefaultCfg.HasApiBaseUrl) or (Trim(DefaultCfg.ApiBaseUrl) = '') or
       IsDefaultFallbackApiUrl(TrimTrailingSlash(DefaultCfg.ApiBaseUrl)) or
@@ -797,7 +792,6 @@ begin
   else
   begin
     Cfg := UserCfg;
-    // Self-heal stale placeholder api.gekkahima.com / empty secret when build-time or env API defaults are configured
     UserUpdated := False;
     if (not IsDefaultFallbackApiUrl(EnvOrCompiledUrl)) and
        ((not Cfg.HasApiBaseUrl) or (Trim(Cfg.ApiBaseUrl) = '') or

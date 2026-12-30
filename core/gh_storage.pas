@@ -41,7 +41,7 @@ type
 
     function TryLoadSqlite(out ErrMsg: UTF8String): Boolean;
     function SqlExec(const Sql: UTF8String; out ErrMsg: UTF8String): Boolean;
-    function LoadJsonState(out ErrMsg: UTF8String): Pointer; // returns TJSONObject
+    function LoadJsonState(out ErrMsg: UTF8String): Pointer;
     function SaveJsonState(RootObj: Pointer; out ErrMsg: UTF8String): Boolean;
   public
     constructor Create(const AppDataDir: UTF8String; ForceJsonFallback: Boolean = False);
@@ -196,7 +196,6 @@ begin
   Result := True;
 {$ELSE}
   FLibHandle := 0;
-  // 1. Explicitly load bundled sqlite3.dll beside the executable or core DLL only (never CWD or PATH).
   ExeDir := GhParentDir(GhGetExePath);
   if ExeDir <> '' then
     FLibHandle := TryLoadPath(GhJoinPath(ExeDir, 'sqlite3.dll'));
@@ -208,7 +207,6 @@ begin
       FLibHandle := TryLoadPath(GhJoinPath(ModDir, 'sqlite3.dll'));
   end;
 
-  // 2. Safe fallback strictly from Windows System32 (never untrusted CWD or PATH).
   if FLibHandle = 0 then
     FLibHandle := LoadLibraryExW('winsqlite3.dll', 0, GH_LOAD_LIBRARY_SEARCH_SYSTEM32);
 
@@ -324,7 +322,6 @@ begin
     end;
   end;
 
-  // Transparent JSON fallback when winsqlite3.dll is absent or forced off
   FUsingSqlite := False;
   if not GhFileExists(FJsonPath) then
   begin

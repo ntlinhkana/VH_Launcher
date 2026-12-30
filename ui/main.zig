@@ -9,8 +9,6 @@ const d2d = @import("gfx/d2d.zig");
 const state = @import("app_state.zig");
 const renderer = @import("renderer.zig");
 
-// ── Minimal Win32 FFI Declarations (Zig 0.17.1 independent) ───────────────
-
 const HWND = ?*anyopaque;
 const HINSTANCE = ?*anyopaque;
 const HICON = ?*anyopaque;
@@ -146,7 +144,6 @@ extern "user32" fn EndPaint(hWnd: HWND, lpPaint: *const PAINTSTRUCT) callconv(.w
 extern "user32" fn SetWindowLongPtrW(hWnd: HWND, nIndex: i32, dwNewLong: isize) callconv(.winapi) isize;
 extern "user32" fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) callconv(.winapi) isize;
 
-// Win32 Constants
 const COINIT_APARTMENTTHREADED: DWORD = 0x2;
 const CS_HREDRAW: UINT = 0x0002;
 const CS_VREDRAW: UINT = 0x0001;
@@ -318,7 +315,6 @@ const ShellCtx = struct {
     }
 
     fn detectThemeFile(self: *ShellCtx) void {
-        // 1. Prefer read-only theme beside the running executable (<exe_dir>\themes\fluent_dark.lua)
         var wbuf: [512]u16 = undefined;
         const wlen = GetModuleFileNameW(null, &wbuf, wbuf.len);
         if (wlen > 0 and wlen < wbuf.len) {
@@ -345,7 +341,6 @@ const ShellCtx = struct {
                 }
             }
         }
-        // 2. Fallback to relative dev paths (embedded @embedFile remains final fallback)
         for (THEME_PATHS) |p| {
             const mt = d2d.winFileMtime(p);
             if (mt != 0) {
@@ -398,7 +393,6 @@ const ShellCtx = struct {
         const gm = &self.app.games[idx];
         if (gm.release_state == .coming_soon) return;
 
-        // If user hasn't picked the game's .exe yet, open native Windows file dialog right away!
         if (gm.saved_exe_path.len == 0) {
             var picked_buf: [512]u8 = undefined;
             if (d2d.winPickExeDialog(self.hwnd, &picked_buf)) |picked| {
@@ -475,7 +469,6 @@ const ShellCtx = struct {
     fn drainCoreEvents(self: *ShellCtx) void {
         const w = self.worker orelse return;
 
-        // Apply latest throttled live patching progress
         if (w.takeProgress()) |prog| {
             self.app.op_stage = prog.stage;
             self.app.op_percent = prog.percent;
@@ -1251,10 +1244,8 @@ fn writeStdout(msg: []const u8) void {
 }
 
 pub fn runApp() !void {
-    // Restrict dynamic DLL search strictly to application directory + System32 before loading any DLLs
     hardenDllSearchPath();
 
-    // Named mutex coordinated with Inno Setup AppMutex / CloseApplications / RestartApplications
     const app_mutex_name = std.unicode.utf8ToUtf16LeStringLiteral("GekkaHimaLauncher_Running");
     const app_mutex = CreateMutexW(null, 0, app_mutex_name);
     defer if (app_mutex != null) {
@@ -1365,7 +1356,6 @@ pub fn runApp() !void {
         if (ctx.gfx) |*g| g.destroy();
     }
 
-    // Start background Core Worker + Cover Fetch Worker (heap-allocated to keep main stack tiny)
     if (ctx.core != null) {
         const w_ptr = try std.heap.c_allocator.create(core_worker.CoreWorker);
         w_ptr.* = .{ .core = &ctx.core.? };
@@ -1383,7 +1373,6 @@ pub fn runApp() !void {
     };
 
     if (self_test) {
-        // Wait up to 6s for live API catalog + SQLite DB + cover download, then exercise transitions!
         var msg: MSG = undefined;
         var frames: usize = 0;
         while (ctx.app.catalog_loading and frames < 360) : (frames += 1) {
@@ -1395,7 +1384,6 @@ pub fn runApp() !void {
             _ = ctx.app.tick(1.0 / 60.0);
             ctx.paintNow();
         }
-        // Pump a few frames so cached covers decode & zoom-in/zoom-out/settings run cleanly
         if (ctx.app.game_count > 0) {
             ctx.openDetailAndLoadVersions(0);
             for (0..45) |_| {
@@ -1416,7 +1404,6 @@ pub fn runApp() !void {
             ctx.paintNow();
         }
         ctx.app.closeSettings();
-        // Exercise non-blocking manual refresh cycle + spinner settle
         ctx.requestCatalogFetch(true);
         var rframes: usize = 0;
         while ((ctx.app.catalog_loading or ctx.app.refresh_spinner.isActive()) and rframes < 360) : (rframes += 1) {
@@ -1488,4 +1475,3 @@ pub fn runApp() !void {
 pub fn main() !void {
     return runApp();
 }
-

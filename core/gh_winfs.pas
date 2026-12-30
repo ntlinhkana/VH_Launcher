@@ -167,7 +167,6 @@ begin
     end;
   end;
 
-  // Strip trailing forward slashes (matches Rust Path::new("bak/").components())
   EndLen := Length(Subpath);
   while (EndLen > 0) and (Subpath[EndLen] = '/') do
     Dec(EndLen);
@@ -213,7 +212,6 @@ begin
     Exit(False);
   end;
 
-  // Reject absolute paths (Unix '/' or Windows '\' or drive 'C:')
   if (Relative[1] = '/') or (Relative[1] = '\') then
   begin
     ErrMsg := 'Absolute paths are not allowed: ' + Relative;
@@ -234,7 +232,6 @@ begin
     begin
       Part := Copy(NormRel, StartIdx, I - StartIdx);
       StartIdx := I + 1;
-      // Allow trailing slash on directory entries
       if (Part = '') and (I > Length(NormRel)) then
         Continue;
       if (Part = '') or (Part = '.') or (Part = '..') then

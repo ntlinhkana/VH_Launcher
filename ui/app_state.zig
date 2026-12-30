@@ -85,19 +85,16 @@ pub const LiveGame = struct {
     latest_changelog: FixedStr(512) = .{},
     latest_published_at: FixedStr(64) = .{},
 
-    // Local DB state (from SQLite game_dirs & patch_history)
     saved_exe_path: FixedStr(512) = .{},
     installed_version: FixedStr(64) = .{},
     backup_dir: FixedStr(384) = .{},
     is_installed: bool = false,
 
-    // Versions loaded on demand
     versions: [MAX_VERSIONS]LiveVersion = @splat(.{}),
     version_count: usize = 0,
     versions_loaded: bool = false,
     versions_loading: bool = false,
 
-    // Visuals & GPU caches
     palette: Palette = .{},
     motif: cover_art.CoverMotif = .dreaminher,
     cover_bitmap: ?*d2d.GhBitmap = null,
@@ -210,7 +207,6 @@ pub const AppState = struct {
     is_portable: bool = true,
     storage_uses_sqlite: bool = true,
 
-    // Window / OS state
     dip_w: f32 = 1280.0,
     dip_h: f32 = 800.0,
     dpi_scale: f32 = 1.0,
@@ -219,7 +215,6 @@ pub const AppState = struct {
     mica_requested: bool = true,
     mica_active: bool = false,
 
-    // Live Catalog & SQLite History
     games: [MAX_GAMES]LiveGame = @splat(.{}),
     game_count: usize = 0,
     catalog_loading: bool = true,
@@ -231,12 +226,10 @@ pub const AppState = struct {
     history: [MAX_HISTORY]LiveHistoryItem = @splat(.{}),
     history_count: usize = 0,
 
-    // Navigation
     screen: Screen = .home,
     prev_screen: Screen = .home,
     pivot_tab: PivotTab = .overview,
 
-    // Live Patching / Uninstall Operation State
     op_active: bool = false,
     op_is_uninstall: bool = false,
     op_game_id: FixedStr(96) = .{},
@@ -251,14 +244,12 @@ pub const AppState = struct {
     op_error_msg: FixedStr(384) = .{},
     shimmer_phase: f32 = 0.0,
 
-    // Live Portable Updater State
     update_checking: bool = false,
     update_installing: bool = false,
     update_available: bool = false,
     update_latest_ver: FixedStr(64) = .{},
     update_status_msg: FixedStr(256) = .{},
 
-    // Continuous analytical physics springs & DSA filters (zero idle CPU when settled)
     track_spring: spring.Spring = spring.Spring.init(0.0),
     detail_spring: spring.Spring = spring.Spring.init(0.0),
     settings_spring: spring.Spring = spring.Spring.init(0.0),
@@ -277,7 +268,6 @@ pub const AppState = struct {
     dt_smoother: spring.DtSmoother = .{},
     vel_tracker: spring.VelocityTracker = .{},
 
-    // Pointer / Drag state
     mouse_x: f32 = -1000.0,
     mouse_y: f32 = -1000.0,
     mouse_inside: bool = false,
@@ -290,12 +280,10 @@ pub const AppState = struct {
     drag_last_x: f32 = 0.0,
     drag_velocity_cards: f32 = 0.0,
 
-    // Transient Fluent Toast
     toast_buf: [256]u8 = undefined,
     toast_len: usize = 0,
     toast_ttl: f32 = 0.0,
 
-    // Live hit targets populated during each render pass
     hits: [64]HitTarget = undefined,
     hit_count: usize = 0,
 
@@ -354,8 +342,6 @@ pub const AppState = struct {
         return self.op_error_msg.len > 0 and std.mem.eql(u8, self.op_error_game_id.slice(), game_id);
     }
 
-    /// Recomputes `is_installed`, `installed_version`, and `backup_dir` for every game
-    /// directly from SQLite `patch_history` (most recent row per game).
     pub fn recomputeInstallStatesFromHistory(self: *AppState) void {
         for (0..self.game_count) |gi| {
             self.games[gi].is_installed = false;
@@ -366,7 +352,6 @@ pub const AppState = struct {
             for (0..self.history_count) |hi| {
                 const h = &self.history[hi];
                 if (!std.mem.eql(u8, h.game_id.slice(), gid)) continue;
-                // History is ordered DESC (newest first): first success/restored determines current state
                 if (h.status == .success) {
                     self.games[gi].is_installed = true;
                     self.games[gi].installed_version.set(h.installed_version.slice());
@@ -493,7 +478,6 @@ pub const AppState = struct {
         if (self.game_count <= 1) return;
         const cur_target: i32 = @intFromFloat(@round(self.track_spring.target));
         if (self.game_count == 2) {
-            // Smooth bounded toggle between 0 and 1 (zero wrap teleport!)
             const next = if (cur_target == 0) @as(i32, 1) else @as(i32, 0);
             self.track_spring.target = @floatFromInt(next);
             return;

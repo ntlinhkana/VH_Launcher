@@ -144,7 +144,6 @@ begin
   if not GhCreateDirTree(DestDir, ErrMsg) then
     Exit(False);
 
-  // Locate End of Central Directory (PK\x05\x06)
   SearchMin := Len - 65557;
   if SearchMin < 0 then SearchMin := 0;
   EocdPos := -1;
@@ -222,7 +221,6 @@ begin
 
     IsDir := (EntryName[Length(EntryName)] = '/') or (EntryName[Length(EntryName)] = '\');
 
-    // Enforce Zip-Slip path traversal validation BEFORE touching disk.
     if not GhSafeJoin(DestDir, EntryName, OutPath, ErrMsg) then
       Exit(False);
 
@@ -342,7 +340,6 @@ begin
 
     LocalOff := UInt32(Length(ZipBytes));
 
-    // Local file header (UTF-8 flag bit 11 = $0800)
     AppendU32LE(ZipBytes, $04034B50);
     AppendU16LE(ZipBytes, 20);
     AppendU16LE(ZipBytes, $0800);
@@ -357,7 +354,6 @@ begin
     AppendRawStr(ZipBytes, NameUtf8);
     AppendBytes(ZipBytes, Payload);
 
-    // Central directory header
     AppendU32LE(CD, $02014B50);
     AppendU16LE(CD, 20);
     AppendU16LE(CD, 20);
@@ -381,7 +377,6 @@ begin
   CdStart := UInt32(Length(ZipBytes));
   AppendBytes(ZipBytes, CD);
 
-  // EOCD
   AppendU32LE(ZipBytes, $06054B50);
   AppendU16LE(ZipBytes, 0);
   AppendU16LE(ZipBytes, 0);

@@ -1,4 +1,3 @@
-# Ensure GitHub Linguist classifies our native Pascal / Zig / C++ / Lua stack accurately
 *.pas linguist-language=Pascal
 *.lpr linguist-language=Pascal
 *.zig linguist-language=Zig

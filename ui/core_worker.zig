@@ -136,7 +136,6 @@ pub const CoreEvent = struct {
     index: usize = 0,
     str_a: state.FixedStr(512) = .{},
     str_b: state.FixedStr(512) = .{},
-    // Optional heap-allocated UTF-8 JSON owned by the event until consumed by UI thread
     json_buf: ?[]u8 = null,
     history_json_buf: ?[]u8 = null,
     saved_dirs_json_buf: ?[]u8 = null,
@@ -153,7 +152,6 @@ pub const CoreWorker = struct {
     stop_flag: std.atomic.Value(i32) = std.atomic.Value(i32).init(0),
     cancel_flag: i32 = 0,
 
-    // Core sequential worker queue
     cs: CRITICAL_SECTION = undefined,
     wake_ev: HANDLE = null,
     thread: HANDLE = null,
@@ -162,7 +160,6 @@ pub const CoreWorker = struct {
     job_tail: usize = 0,
     job_count: usize = 0,
 
-    // Separate cover-art HTTP download worker (never blocks SQLite or patching!)
     cover_cs: CRITICAL_SECTION = undefined,
     cover_ev: HANDLE = null,
     cover_thread: HANDLE = null,
@@ -171,14 +168,12 @@ pub const CoreWorker = struct {
     cover_tail: usize = 0,
     cover_count: usize = 0,
 
-    // Outbound events -> UI thread
     ev_cs: CRITICAL_SECTION = undefined,
     events: [QUEUE_CAP]CoreEvent = undefined,
     ev_head: usize = 0,
     ev_tail: usize = 0,
     ev_count: usize = 0,
 
-    // Throttled live progress snapshot
     prog_cs: CRITICAL_SECTION = undefined,
     progress: ProgressSnapshot = .{},
     last_prog_post_ms: u64 = 0,
@@ -219,7 +214,6 @@ pub const CoreWorker = struct {
             self.cover_thread = null;
         }
 
-        // Free any unconsumed event heap buffers
         while (self.popEvent()) |ev| {
             freeEventBuffers(ev);
         }
@@ -329,7 +323,6 @@ pub const CoreWorker = struct {
 
         switch (job.kind) {
             .fetch_catalog => {
-                // Initialize Core + SQLite once; subsequent refreshes reuse open DB without reopening or hitching
                 if (!self.core_initialized) {
                     self.core.setRuntimeMode(build_options.is_portable);
 
@@ -358,7 +351,6 @@ pub const CoreWorker = struct {
                     .uses_sqlite = self.core.storageUsesSqlite(),
                 };
 
-                // Restore UI state from SQLite
                 if (self.core.getUiState("last-selected-game") catch null) |lg| {
                     defer lg.deinit();
                     ev.last_game_id.set(lg.slice());
@@ -368,13 +360,11 @@ pub const CoreWorker = struct {
                     ev.saved_backdrop.set(bm.slice());
                 }
 
-                // Load existing SQLite patch_history
                 if (self.core.getPatchHistoryJson(null) catch null) |hist| {
                     defer hist.deinit();
                     ev.history_json_buf = dupeSlice(hist.slice());
                 }
 
-                // Fetch real live games from API
                 const games_res = self.core.getGamesJson(&err_buf) catch {
                     var fev = CoreEvent{
                         .kind = .catalog_failed,
@@ -391,7 +381,6 @@ pub const CoreWorker = struct {
                 defer games_res.deinit();
                 ev.json_buf = dupeSlice(games_res.slice());
 
-                // Also load saved game_dirs for every returned game ID right from SQLite!
                 ev.saved_dirs_json_buf = self.buildSavedDirsJson(games_res.slice());
                 self.pushEvent(ev);
             },
@@ -399,7 +388,7 @@ pub const CoreWorker = struct {
             .fetch_versions => {
                 const res = self.core.getGameVersionsJson(job.str_a.cstr(), &err_buf) catch {
                     var ev = CoreEvent{ .kind = .versions_loaded, .ok = false };
-                    ev.str_a.set(job.str_a.slice()); // slug
+                    ev.str_a.set(job.str_a.slice());
                     ev.str_b.set(std.mem.sliceTo(&err_buf, 0));
                     self.pushEvent(ev);
                     return;
@@ -674,8 +663,6 @@ fn coverThreadMain(param: ?*anyopaque) callconv(.winapi) DWORD {
     return 0;
 }
 
-// ── UI-Thread JSON Parsers (populate AppState from CoreEvent buffers) ─────
-
 const JsonGameDto = struct {
     id: []const u8 = "",
     slug: []const u8 = "",
@@ -746,16 +733,12 @@ pub fn applyHistoryJson(app: *state.AppState, json_bytes: []const u8) void {
     app.recomputeInstallStatesFromHistory();
 }
 
-/// Reconciles incoming catalog games IN-PLACE by game `id`:
-/// preserves existing GPU cover/ambient bitmaps, extracted palettes, and version lists
-/// whenever `image_url` is unchanged — eliminating GPU teardown flashes and UI-thread stalls.
 pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorker, json_bytes: []const u8, saved_dirs_json: ?[]const u8) void {
     const parsed = std.json.parseFromSlice([]JsonGameDto, std.heap.c_allocator, json_bytes, .{
         .ignore_unknown_fields = true,
     }) catch return;
     defer parsed.deinit();
 
-    // Snapshot active game id & previous games so unchanged GPU textures transfer cleanly
     var prev_active_id: state.FixedStr(96) = .{};
     if (app.game_count > 0) {
         prev_active_id.set(app.games[app.nearestIndex()].id.slice());
@@ -801,7 +784,6 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
         gm.palette = state.defaultPaletteForIndex(i);
         gm.motif = state.fallbackMotifForSlug(dto.slug, i);
 
-        // Seed 1 initial version entry from latestVersion until full version list loads
         if (dto.latestVersion.len > 0) {
             gm.versions[0].version.set(dto.latestVersion);
             gm.versions[0].published_at.set(dto.latestPublishedAt);
@@ -809,7 +791,6 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
             gm.version_count = 1;
         }
 
-        // Reconcile against previous slot by game ID
         for (0..old_count) |k| {
             if (!std.mem.eql(u8, old_games[k].id.slice(), dto.id)) continue;
             gm.saved_exe_path = old_games[k].saved_exe_path;
@@ -831,14 +812,12 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
         app.game_count += 1;
     }
 
-    // Release GPU bitmaps ONLY for removed games or games whose cover URL changed
     for (0..old_count) |k| {
         if (transferred_gpu[k]) continue;
         if (old_games[k].cover_bitmap) |bmp| d2d.Gfx.destroyBitmap(bmp);
         if (old_games[k].ambient_bitmap) |abmp| d2d.Gfx.destroyBitmap(abmp);
     }
 
-    // Apply saved game_dirs from SQLite
     if (saved_dirs_json) |sdj| {
         if (std.json.parseFromSlice([]JsonSavedDirDto, std.heap.c_allocator, sdj, .{ .ignore_unknown_fields = true })) |sd_parsed| {
             defer sd_parsed.deinit();
@@ -852,7 +831,6 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
 
     app.recomputeInstallStatesFromHistory();
 
-    // Preserve currently viewed game smoothly across manual refreshes (zero carousel jerk)
     if (old_count > 0 and prev_active_id.len > 0 and app.game_count > 0) {
         if (app.findGameIndexById(prev_active_id.slice())) |new_idx| {
             if (new_idx != app.nearestIndex()) {
@@ -864,7 +842,6 @@ pub fn applyGamesJson(app: *state.AppState, g_opt: ?*d2d.Gfx, worker: *CoreWorke
         }
     }
 
-    // Only bake fallback / download covers for NEW games or games whose cover is missing/changed
     for (0..app.game_count) |gi| {
         if (app.games[gi].cover_bitmap == null or app.games[gi].ambient_bitmap == null) {
             if (g_opt) |g| app.bakeFallbackCoverForGame(g, gi);

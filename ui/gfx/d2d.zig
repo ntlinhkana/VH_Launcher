@@ -54,7 +54,6 @@ pub const Rect = struct {
     }
 };
 
-// Externs from d2d_backend.cpp
 extern "c" fn gh_win_build_number() u32;
 extern "c" fn gh_win_transparency_enabled() i32;
 extern "c" fn gh_win_apply_backdrop(hwnd: ?*anyopaque, enable_mica_alt: i32) i32;
@@ -111,7 +110,6 @@ extern "c" fn gh_gfx_draw_bitmap_cover(g: *GhGfx, bmp: *GhBitmap, x: f32, y: f32
 extern "c" fn gh_gfx_draw_bitmap_stretch(g: *GhGfx, bmp: *GhBitmap, x: f32, y: f32, w: f32, h: f32, opacity: f32) void;
 extern "c" fn gh_gfx_fill_rounded_bitmap_cover(g: *GhGfx, bmp: *GhBitmap, x: f32, y: f32, w: f32, h: f32, r: f32, zoom: f32, offset_x: f32, offset_y: f32, opacity: f32) void;
 
-// OS utility wrappers
 pub fn winBuildNumber() u32 {
     return gh_win_build_number();
 }
@@ -156,7 +154,6 @@ pub fn winReadFile(path: [*:0]const u8, buf: []u8) ?[]const u8 {
     return buf[0..len];
 }
 
-// High-level Direct2D / DirectWrite / WIC wrapper
 pub const Gfx = struct {
     handle: *GhGfx,
 

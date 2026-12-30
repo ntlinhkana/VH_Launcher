@@ -5,8 +5,6 @@ const cover_art = @import("gfx/cover_art.zig");
 const spring = @import("spring.zig");
 const state = @import("app_state.zig");
 
-/// Renders the full Expressive Fluent 2 · Center Stage native Direct2D 1.1 interface
-/// backed by live API games, WIC cover art, SQLite persistence, and real patching progress.
 pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
     app.clearHits();
 
@@ -15,14 +13,11 @@ pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
     const tokens = &app.tokens;
     const pal = app.blendedPalette();
 
-    // 1. Base Mica Alt translucent tint or opaque Win10 fallback
     const base_clear = if (app.mica_active) tokens.paper_mica else tokens.paper_solid;
     if (!g.beginFrame(base_clear)) return;
 
-    // 2. Smooth multi-layer continuous Ambient Bleed (GPU cached 320x200 textures)
     drawAmbientBleed(g, app, w, h);
 
-    // 3. Subtle acrylic micro-grain across viewport (1 cached GPU bitmap brush draw call)
     g.drawNoiseGrain(.{ .x = 0, .y = 0, .w = w, .h = h }, 0.028);
 
     const detail_t = spring.clamp01(app.detail_spring.value);
@@ -30,7 +25,6 @@ pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
     const show_under = settings_t < 0.995;
     const allow_under_hits = settings_t < 0.12;
 
-    // 4. Active Screen Layers (with smooth spring cross-fade & scale for Settings!)
     if (show_under) {
         const under_alpha = 1.0 - spring.smoothstep(0.0, 0.42, settings_t);
         const under_scale = 1.0 - 0.032 * settings_t;
@@ -64,20 +58,16 @@ pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
         }
     }
 
-    // Animated Open WinUI 3 Settings overlay
     if (settings_t > 0.004) {
         drawSettingsView(g, app, pal, w, h, settings_t);
     }
 
-    // 5. Clean Frameless Windows 11 Titlebar
     drawTitlebar(g, app, pal, w, detail_t, settings_t);
 
-    // 6. Transient Fluent Toast notification (analytical spring slide + fade)
     if (app.toast_spring.value > 0.01) {
         drawToast(g, app, pal, w, h);
     }
 
-    // 7. Crisp 1px window border
     if (!app.is_maximized) {
         const border_col = if (app.mica_active) tokens.window_border else tokens.window_border_win10;
         g.drawRoundedRect(.{ .x = 0, .y = 0, .w = w, .h = h }, if (app.mica_active) 8.0 else 0.0, border_col, 1.0);
@@ -145,7 +135,6 @@ fn drawEmptyOrLoadingHome(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette,
             true,
         );
 
-        // Indeterminate Fluent shimmer bar
         const track_r = d2d.Rect{ .x = cx - 140.0, .y = cy + 62.0, .w = 280.0, .h = 4.0 };
         g.fillRoundedRect(track_r, 2.0, 0x22FFFFFF);
         const seg_w: f32 = 96.0;
@@ -223,7 +212,6 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
     const gear_r = d2d.Rect{ .x = min_r.x - 40.0, .y = 4.0, .w = 34.0, .h = tb_h - 8.0 };
     const ref_r = d2d.Rect{ .x = gear_r.x - 38.0, .y = 4.0, .w = 34.0, .h = tb_h - 8.0 };
 
-    // Refresh catalog icon button (dt-driven smooth rotation + settle to 0°)
     const ref_hover = app.hover_kind == .title_refresh;
     const ref_spinning = app.refresh_spinner.isActive() or app.catalog_loading;
     if (ref_spinning) {
@@ -241,7 +229,6 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
     );
     app.pushHit(.title_refresh, 0, ref_r, !app.catalog_loading and !app.op_active);
 
-    // Settings gear button
     const gear_hover = app.hover_kind == .title_settings;
     if (settings_t > 0.02) {
         g.fillRoundedRect(gear_r, 6.0, spring.withAlpha(pal.accent, 0.30 * settings_t));
@@ -302,7 +289,6 @@ fn drawHomeStage(
     const m = homePosterMetrics(app, w, h);
     const home_fade = 1.0 - spring.smoothstep(0.0, 0.52, detail_t);
 
-    // Sort indices back-to-front by descending |d| so center poster ALWAYS renders on top!
     var order: [state.MAX_GAMES]usize = undefined;
     var dists: [state.MAX_GAMES]f32 = undefined;
     for (0..n) |i| {
@@ -357,7 +343,6 @@ fn drawHomeStage(
             g.drawSoftShadow(card_rect, radius, if (is_center) 24.0 else 13.0, if (is_center) 15.0 else 8.0, shadow_alpha);
         }
 
-        // ZERO-LAYER cached GPU rounded bitmap brush with crisp 2D parallax!
         const inner_x = std.math.clamp(-d * 24.0, -28.0, 28.0) + (if (is_center and !app.dragging_stage) app.tilt_x_spring.value else 0.0);
         const inner_y = if (is_center and !app.dragging_stage) app.tilt_y_spring.value else 0.0;
         if (game.cover_bitmap) |bmp| {
@@ -368,7 +353,6 @@ fn drawHomeStage(
             g.popRoundedClip();
         }
 
-        // Rounded bottom readability scrim
         const scrim = [_]d2d.GradientStop{
             .{ .pos = 0.0, .argb = spring.withAlpha(0xFF090B10, 0.09 * opacity) },
             .{ .pos = 0.52, .argb = spring.withAlpha(0xFF090B10, 0.04 * opacity) },
@@ -376,13 +360,11 @@ fn drawHomeStage(
         };
         g.fillLinearGrad(card_rect, radius, card_rect.x, card_rect.y, card_rect.x, card_rect.y + ch, &scrim);
 
-        // Neighbor dimming veil over solid opaque poster card
         const dim_alpha = spring.smoothstep(0.05, 1.0, abs_d) * 0.62 * opacity;
         if (dim_alpha > 0.01) {
             g.fillRoundedRect(card_rect, radius, spring.withAlpha(0xFF0A0C12, dim_alpha));
         }
 
-        // Poster chrome (clean cover card: status pill top-right + installed badge bottom-left when installed)
         const chrome_alpha = (1.0 - spring.smoothstep(0.04, 0.42, abs_d)) * opacity;
         if (chrome_alpha > 0.02) {
             drawStatusPill(g, app, game.release_state, card_rect.x + cw - 16.0, card_rect.y + 15.0, true, chrome_alpha);
@@ -413,7 +395,6 @@ fn drawHomeStage(
         }
     }
 
-    // Flanking Frosted Chevrons (only when 2+ games exist)
     if (n > 1 and home_fade > 0.04) {
         const chev_size: f32 = 44.0;
         const chev_y = m.top_y + m.ph * 0.5 - chev_size * 0.5;
@@ -441,7 +422,6 @@ fn drawHomeStage(
         }
     }
 
-    // Coupled Info & Primary CTA Block below poster (clean: title + short description + 2 buttons only)
     const active = &app.games[nearest];
     const frac_dist = @abs(app.cardSignedDistance(nearest));
     const settle_fade = 1.0 - spring.smoothstep(0.08, 0.48, frac_dist);
@@ -544,7 +524,6 @@ fn drawChevronButton(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, is_le
     }
 }
 
-/// Unified pixel-continuous Hero surface for ALL `detail_t > 0.001` (including resting `detail_t == 1.0`).
 fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detail_t: f32) void {
     if (app.game_count == 0) return;
     const m = homePosterMetrics(app, w, h);
@@ -671,7 +650,6 @@ fn drawDetailView(
     g.drawText(sub_line, .body_medium, 13.5, .{ .x = pad_x, .y = foot_y + 72.0, .w = content_w, .h = 22.0 }, app.tokens.ink_2, .left, .center, true);
     g.drawText(game.description.slice(), .body_regular, 13.5, .{ .x = pad_x, .y = foot_y + 100.0, .w = @min(700.0, content_w), .h = 44.0 }, app.tokens.ink_2, .left, .top, false);
 
-    // Primary Action Bar + Compact Inline .exe Path Control
     const bar_y = foot_y + 156.0;
     const btn_h: f32 = 38.0;
     var cur_x = pad_x;
@@ -718,7 +696,6 @@ fn drawDetailView(
         }
     }
 
-    // Compact Native Inline Folder/.exe Picker
     if (!is_soon) {
         const avail_w = @max(220.0, pad_x + content_w - cur_x);
         const path_w = @min(430.0, avail_w);
@@ -761,7 +738,6 @@ fn drawDetailView(
 
     var body_top_y = hero_y + hero_h + 12.0 + shift_y * 1.2;
 
-    // Live Inline Progress Strip (driven by real FPC Core ProgressCallback!)
     if (is_busy) {
         const prog_y = bar_y + btn_h + 16.0;
         const prog_w = @min(760.0, content_w);
@@ -840,7 +816,6 @@ fn drawDetailView(
         body_top_y = @max(body_top_y, alert_y + 68.0);
     }
 
-    // Open Borderless WinUI 3 Pivot Bar (Tổng quan | Phiên bản | Lịch sử)
     const pivot_y = body_top_y;
     g.drawLine(pad_x, pivot_y + 38.0, pad_x + content_w, pivot_y + 38.0, app.tokens.rule, 1.0);
 
@@ -1056,7 +1031,6 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     drawFloatingBackButton(g, app, back_r, app.hover_kind == .settings_back);
     if (can_hit) app.pushHit(.settings_back, 0, back_r, true);
 
-    // Group 1: Ứng dụng
     var y = top_y + 66.0;
     g.drawText("ỨNG DỤNG", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
@@ -1081,7 +1055,6 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
     y += 86.0 + (1.0 - ease) * 10.0;
 
-    // Group 2: Cập nhật
     g.drawText("CẬP NHẬT", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
 
@@ -1122,7 +1095,6 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     g.drawLine(x, y + 58.0, x + inner_w, y + 58.0, app.tokens.rule, 1.0);
     y += 86.0 + (1.0 - ease) * 14.0;
 
-    // Group 3: Giao diện
     g.drawText("GIAO DIỆN", .body_semibold, 11.0, .{ .x = x, .y = y, .w = inner_w, .h = 18.0 }, app.tokens.ink_3, .left, .center, true);
     y += 26.0;
 
@@ -1138,8 +1110,6 @@ fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f3
     }
     g.popOpacity();
 }
-
-// ── Reusable Expressive Fluent 2 Controls ─────────────────────────────────
 
 fn drawStatusPill(
     g: *d2d.Gfx,

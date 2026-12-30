@@ -20,7 +20,6 @@
 #include <string.h>
 #include <math.h>
 
-/* Explicit IIDs/CLSIDs so linking has zero dependency on MinGW uuid quirks */
 static const GUID GH_IID_IDXGIDevice          = {0x54ec77fa, 0x1377, 0x44e6, {0x8c, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c}};
 static const GUID GH_IID_IDXGIFactory2        = {0x50c83a1c, 0xe072, 0x4c48, {0x87, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0}};
 static const GUID GH_IID_IDXGISurface         = {0xcafcb56c, 0x6ac3, 0x4889, {0xbf, 0x47, 0x9e, 0x23, 0xbb, 0xd2, 0x60, 0xec}};
@@ -62,8 +61,6 @@ static int utf8_to_wide(const char *utf8, size_t len, wchar_t *out, int out_cap)
     return n;
 }
 
-/* ── OS / DWM / Mica Alt / DPI / File Dialog Helpers ────────────────────── */
-
 typedef LONG (WINAPI *RtlGetVersionFn)(PRTL_OSVERSIONINFOW);
 typedef BOOL (WINAPI *SetProcessDpiAwarenessContextFn)(HANDLE);
 typedef UINT (WINAPI *GetDpiForWindowFn)(HWND);
@@ -100,22 +97,18 @@ extern "C" GH_GFX_API int32_t gh_win_apply_backdrop(void *hwnd_ptr, int32_t enab
     HWND hwnd = (HWND)hwnd_ptr;
     if (!hwnd) return 0;
 
-    /* Immersive dark mode (20) */
     BOOL dark = TRUE;
     DwmSetWindowAttribute(hwnd, 20, &dark, sizeof(dark));
 
     uint32_t build = gh_win_build_number();
-    /* Rounded window corners on Windows 11 (Build >= 22000) */
     if (build >= 22000) {
-        DWORD corner = 2; /* DWMWCP_ROUND */
+        DWORD corner = 2;
         DwmSetWindowAttribute(hwnd, 33, &corner, sizeof(corner));
     }
 
-    /* Extend glass frame across entire client area so Mica Alt + shadow composite cleanly */
     MARGINS margins = { -1, -1, -1, -1 };
     DwmExtendFrameIntoClientArea(hwnd, &margins);
 
-    /* System backdrop type (38): 4 = DWMSBT_TABBEDWINDOW (Mica Alt), 1 = DWMSBT_NONE */
     if (build >= 22621) {
         DWORD backdrop = (enable_mica_alt && gh_win_transparency_enabled()) ? 4 : 1;
         HRESULT hr = DwmSetWindowAttribute(hwnd, 38, &backdrop, sizeof(backdrop));
@@ -133,9 +126,7 @@ extern "C" GH_GFX_API void gh_win_enable_dpi_awareness(void) {
         SetProcessDpiAwarenessContextFn fn =
             (SetProcessDpiAwarenessContextFn)(void *)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
         if (fn) {
-            /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = (HANDLE)-4 */
             if (fn((HANDLE)(INT_PTR)-4)) return;
-            /* DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE = (HANDLE)-3 */
             if (fn((HANDLE)(INT_PTR)-3)) return;
         }
     }
@@ -200,7 +191,6 @@ extern "C" GH_GFX_API int32_t gh_win_pick_exe_dialog(void *owner_hwnd, char *out
 
 extern "C" GH_GFX_API int32_t gh_win_open_url_utf8(const char *url_utf8) {
     if (!url_utf8) return 0;
-    /* Only allow safe https:// URLs */
     if (strncmp(url_utf8, "https://", 8) != 0) return 0;
     wchar_t wurl[1024];
     if (utf8_to_wide(url_utf8, strlen(url_utf8), wurl, 1024) <= 0) return 0;
@@ -256,8 +246,6 @@ extern "C" GH_GFX_API int32_t gh_win_read_file_utf8(const char *path_utf8, uint8
     CloseHandle(h);
     return ok;
 }
-
-/* ── Direct2D 1.1 / DirectComposition / DirectWrite / WIC Context ───────── */
 
 #define GH_FORMAT_CACHE_CAP 64
 #define GH_CLIP_STACK_CAP   16
@@ -373,7 +361,6 @@ static int bind_swapchain_target(GhGfx *g) {
     g->dc->SetDpi(g->dpi, g->dpi);
     g->dc->SetUnitMode(D2D1_UNIT_MODE_DIPS);
     g->dc->SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-    /* Grayscale AA avoids ClearType color fringing on translucent Mica/glass surfaces */
     g->dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     return 1;
 }
@@ -386,7 +373,6 @@ static void create_noise_grain(GhGfx *g) {
     for (uint32_t i = 0; i < W * H; ++i) {
         seed = seed * 1664525u + 1013904223u;
         uint32_t v = (seed >> 24) & 0xFFu;
-        /* Premultiplied white noise pixel with gentle contrast */
         uint32_t a = (v > 128u) ? ((v - 128u) * 2u) : 0u;
         uint32_t premul = a;
         pixels[i] = (a << 24) | (premul << 16) | (premul << 8) | premul;
@@ -423,7 +409,6 @@ extern "C" GH_GFX_API GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uin
     g->pixel_h = pixel_h;
     g->dpi = dpi;
 
-    /* 1. D3D11 Device (Hardware first, WARP fallback for headless/VM) */
     D3D_FEATURE_LEVEL levels[] = {
         D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
         D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0
@@ -450,7 +435,6 @@ extern "C" GH_GFX_API GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uin
         return nullptr;
     }
 
-    /* 2. DXGI SwapChainForComposition (Premultiplied Alpha for Mica Alt!) */
     IDXGIAdapter *adapter = nullptr;
     IDXGIFactory2 *dxgi_factory = nullptr;
     if (FAILED(g->dxgi_device->GetAdapter(&adapter)) || !adapter) {
@@ -483,7 +467,6 @@ extern "C" GH_GFX_API GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uin
         return nullptr;
     }
 
-    /* 3. DirectComposition Visual Tree */
     hr = DCompositionCreateDevice(g->dxgi_device, GH_IID_IDCompositionDevice, (void **)&g->dcomp_device);
     if (FAILED(hr) || !g->dcomp_device) {
         gh_gfx_destroy(g);
@@ -503,7 +486,6 @@ extern "C" GH_GFX_API GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uin
     g->dcomp_target->SetRoot(g->dcomp_visual);
     g->dcomp_device->Commit();
 
-    /* 4. Direct2D 1.1 Factory, Device & DeviceContext */
     D2D1_FACTORY_OPTIONS fopts;
     fopts.debugLevel = D2D1_DEBUG_LEVEL_NONE;
     hr = D2D1CreateFactory(
@@ -545,7 +527,6 @@ extern "C" GH_GFX_API GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uin
 
     create_noise_grain(g);
 
-    /* 5. DirectWrite Factory & Best System Fonts (Win11 Segoe UI Variable -> Win10 Segoe UI) */
     hr = DWriteCreateFactory(
         DWRITE_FACTORY_TYPE_SHARED,
         GH_IID_IDWriteFactory,
@@ -556,7 +537,6 @@ extern "C" GH_GFX_API GhGfx *gh_gfx_create(void *hwnd_ptr, uint32_t pixel_w, uin
         detect_best_font(g->dwrite, L"Cascadia Code", L"Consolas", g->font_mono, 64);
     }
 
-    /* 6. WIC Imaging Factory (for remote cover art PNG/JPEG/WebP decoding) */
     CoCreateInstance(
         GH_CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
         GH_IID_IWICImagingFactory, (void **)&g->wic);
@@ -631,7 +611,6 @@ extern "C" GH_GFX_API int32_t gh_gfx_begin_frame(GhGfx *g, uint32_t clear_argb) 
     D2D1_MATRIX_3X2_F ident = { 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f };
     g->dc->SetTransform(&ident);
 
-    /* Transparent clear first so DirectComposition alpha blends cleanly with Mica Alt */
     D2D1_COLOR_F zero = { 0.0f, 0.0f, 0.0f, 0.0f };
     g->dc->Clear(&zero);
 
@@ -652,13 +631,10 @@ extern "C" GH_GFX_API int32_t gh_gfx_end_frame(GhGfx *g) {
     HRESULT hr = g->dc->EndDraw();
     if (FAILED(hr)) return 0;
 
-    /* Present with vsync (1) for tear-free smooth spring motion */
     hr = g->swapchain->Present(1, 0);
     if (g->dcomp_device) g->dcomp_device->Commit();
     return SUCCEEDED(hr) ? 1 : 0;
 }
-
-/* ── Transforms & Clipping ──────────────────────────────────────────────── */
 
 extern "C" GH_GFX_API void gh_gfx_set_transform(GhGfx *g, float m11, float m12, float m21, float m22, float dx, float dy) {
     if (!g || !g->dc) return;
@@ -811,8 +787,6 @@ extern "C" GH_GFX_API void gh_gfx_pop_fade_mask(GhGfx *g) {
     }
 }
 
-/* ── Primitives ─────────────────────────────────────────────────────────── */
-
 extern "C" GH_GFX_API void gh_gfx_fill_rect(GhGfx *g, float x, float y, float w, float h, uint32_t argb) {
     if (!g || !g->dc || !g->solid_brush || (argb >> 24) == 0) return;
     D2D1_COLOR_F col = argb_to_d2d(argb);
@@ -920,8 +894,6 @@ extern "C" GH_GFX_API void gh_gfx_draw_polyline(GhGfx *g, const float *pts_xy, u
     path->Release();
 }
 
-/* ── Gradients, Ambient Bleed, Grain & Soft Shadows ─────────────────────── */
-
 extern "C" GH_GFX_API void gh_gfx_fill_linear_grad(
     GhGfx *g, float x, float y, float w, float h, float r,
     float x0, float y0, float x1, float y1,
@@ -993,7 +965,6 @@ extern "C" GH_GFX_API void gh_gfx_draw_noise_grain(GhGfx *g, float x, float y, f
 
 extern "C" GH_GFX_API void gh_gfx_draw_soft_shadow(GhGfx *g, float x, float y, float w, float h, float r, float spread, float offset_y, float opacity) {
     if (!g || !g->dc || !g->solid_brush || opacity <= 0.005f) return;
-    /* 4-layer soft concentric rounded shadow (fast GPU fill) */
     static const int LAYERS = 4;
     for (int i = LAYERS; i >= 1; --i) {
         float t = (float)i / (float)LAYERS;
@@ -1013,8 +984,6 @@ extern "C" GH_GFX_API void gh_gfx_draw_soft_shadow(GhGfx *g, float x, float y, f
         g->dc->FillRoundedRectangle(&rr, g->solid_brush);
     }
 }
-
-/* ── DirectWrite Text (Vietnamese + Japanese, Grayscale AA, Ellipsis) ───── */
 
 static IDWriteTextFormat *get_cached_format(
     GhGfx *g, GhFontKind kind, float size,
@@ -1138,8 +1107,6 @@ extern "C" GH_GFX_API GhTextMetrics gh_gfx_measure_text(
     return out;
 }
 
-/* ── WIC Image Decoding -> ID2D1Bitmap1 ─────────────────────────────────── */
-
 static GhBitmap *wrap_d2d_bitmap(GhGfx *g, ID2D1Bitmap1 *bmp) {
     if (!g || !g->dc || !bmp) return nullptr;
     GhBitmap *out = (GhBitmap *)calloc(1, sizeof(GhBitmap));
@@ -1234,13 +1201,12 @@ static void rgb_to_hsv(float r, float g, float b, float *h, float *s, float *v) 
 }
 
 static void extract_palette_from_wic(IWICImagingFactory *wic, IWICBitmapSource *src, uint32_t out_pal[6]) {
-    /* Defaults in case image is pure monochrome */
-    out_pal[0] = 0xFF1A6EE8; /* accent */
-    out_pal[1] = 0xFF2B7FFF; /* accent_hover */
-    out_pal[2] = 0xFF70CCFF; /* accent_light */
-    out_pal[3] = 0xFF1D6CE0; /* ambient_a */
-    out_pal[4] = 0xFF7A2E68; /* ambient_b */
-    out_pal[5] = 0xFF0A1426; /* ambient_c */
+    out_pal[0] = 0xFF1A6EE8;
+    out_pal[1] = 0xFF2B7FFF;
+    out_pal[2] = 0xFF70CCFF;
+    out_pal[3] = 0xFF1D6CE0;
+    out_pal[4] = 0xFF7A2E68;
+    out_pal[5] = 0xFF0A1426;
     if (!wic || !src) return;
 
     IWICBitmapScaler *scaler = nullptr;
@@ -1254,7 +1220,6 @@ static void extract_palette_from_wic(IWICImagingFactory *wic, IWICBitmapSource *
     scaler->Release();
     if (FAILED(hr)) return;
 
-    /* 12-bin vibrant hue histogram to find primary & complementary secondary hues */
     float bin_w[12];
     float bin_h[12];
     float bin_s[12];
@@ -1294,17 +1259,16 @@ static void extract_palette_from_wic(IWICImagingFactory *wic, IWICBitmapSource *
     }
     float h2 = (best2 >= 0) ? (bin_h[best2] / bin_w[best2]) : fmodf(h1 + 42.0f, 360.0f);
 
-    /* Clamp saturation & value for crisp Fluent 2 dark-mode button contrast & luminous text accent */
     float acc_s = s1 < 0.52f ? 0.52f : (s1 > 0.84f ? 0.84f : s1);
     float acc_v = 0.72f;
-    if (h1 >= 42.0f && h1 <= 165.0f) acc_v = 0.60f; /* keep greens/yellows rich for crisp white CTA text */
+    if (h1 >= 42.0f && h1 <= 165.0f) acc_v = 0.60f;
 
-    out_pal[0] = hsv_to_argb(h1, acc_s, acc_v);                 /* accent */
-    out_pal[1] = hsv_to_argb(h1, acc_s, acc_v + 0.10f);         /* accent_hover */
-    out_pal[2] = hsv_to_argb(h1, acc_s * 0.62f, 0.98f);         /* accent_light */
-    out_pal[3] = hsv_to_argb(h1, acc_s * 0.90f, 0.80f);         /* ambient_a */
-    out_pal[4] = hsv_to_argb(h2, 0.68f, 0.72f);                 /* ambient_b */
-    out_pal[5] = hsv_to_argb(h1, 0.55f, 0.15f);                 /* ambient_c */
+    out_pal[0] = hsv_to_argb(h1, acc_s, acc_v);
+    out_pal[1] = hsv_to_argb(h1, acc_s, acc_v + 0.10f);
+    out_pal[2] = hsv_to_argb(h1, acc_s * 0.62f, 0.98f);
+    out_pal[3] = hsv_to_argb(h1, acc_s * 0.90f, 0.80f);
+    out_pal[4] = hsv_to_argb(h2, 0.68f, 0.72f);
+    out_pal[5] = hsv_to_argb(h1, 0.55f, 0.15f);
 }
 
 extern "C" GH_GFX_API GhBitmap *gh_gfx_decode_bitmap_file_with_palette(GhGfx *g, const char *path_utf8, uint32_t out_palette_6[6]) {
@@ -1404,7 +1368,6 @@ extern "C" GH_GFX_API void gh_gfx_destroy_bitmap(GhBitmap *bmp) {
 
 extern "C" GH_GFX_API void gh_gfx_draw_bitmap_cover(GhGfx *g, GhBitmap *bmp, float x, float y, float w, float h, float opacity) {
     if (!g || !g->dc || !bmp || !bmp->bmp || w <= 0.1f || h <= 0.1f || opacity <= 0.001f) return;
-    /* Aspect-preserving center-crop (object-fit: cover, anchored slightly upper-center for hero framing) */
     float src_aspect = bmp->width / (bmp->height > 0.0f ? bmp->height : 1.0f);
     float dst_aspect = w / h;
     D2D1_RECT_F src = { 0.0f, 0.0f, bmp->width, bmp->height };
@@ -1437,7 +1400,6 @@ extern "C" GH_GFX_API void gh_gfx_fill_rounded_bitmap_cover(
     if (!g || !g->dc || !bmp || !bmp->brush || bmp->width <= 0.1f || bmp->height <= 0.1f || w <= 0.1f || h <= 0.1f || opacity <= 0.001f) return;
     if (zoom < 1.0f) zoom = 1.0f;
 
-    /* Compute exact cover scale + parallax transform — ZERO PushLayer needed! */
     float scale_x = (w * zoom) / bmp->width;
     float scale_y = (h * zoom) / bmp->height;
     float s = scale_x > scale_y ? scale_x : scale_y;

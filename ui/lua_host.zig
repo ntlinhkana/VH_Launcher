@@ -1,6 +1,5 @@
 const std = @import("std");
 
-// Explicit Lua 5.5.1 C ABI bindings.
 pub const lua_State = opaque {};
 pub const lua_Number = f64;
 pub const lua_Integer = i64;
@@ -43,7 +42,6 @@ pub const ThemeTokens = struct {
     name_len: usize = 0,
     schema_version: u32 = 2,
 
-    // Surfaces (0xAARRGGBB)
     paper: u32 = 0xFF17181D,
     paper_mica: u32 = 0xD417181D,
     paper_solid: u32 = 0xFF1B1C20,
@@ -56,19 +54,16 @@ pub const ThemeTokens = struct {
     disabled_border: u32 = 0x26FFFFFF,
     disabled_text: u32 = 0x9EFFFFFF,
 
-    // Inks
     ink: u32 = 0xFFFFFFFF,
     ink_2: u32 = 0xCCFFFFFF,
     ink_3: u32 = 0x8CFFFFFF,
     ink_4: u32 = 0x6EFFFFFF,
 
-    // Borders
     rule: u32 = 0x14FFFFFF,
     rule_light: u32 = 0x38FFFFFF,
     window_border: u32 = 0x20FFFFFF,
     window_border_win10: u32 = 0xFF34363D,
 
-    // Default Accent & Status
     accent: u32 = 0xFF1A6EE8,
     accent_hover: u32 = 0xFF2B7FFF,
     accent_light: u32 = 0xFF70CCFF,
@@ -81,7 +76,6 @@ pub const ThemeTokens = struct {
     danger_bg: u32 = 0x38C42B1C,
     danger_border: u32 = 0x6EFF7266,
 
-    // Layout
     window_width: i32 = 1280,
     window_height: i32 = 800,
     window_min_width: i32 = 1100,
@@ -93,7 +87,6 @@ pub const ThemeTokens = struct {
     poster_radius: f32 = 14.0,
     detail_hero_height: f32 = 420.0,
 
-    // Springs
     track_stiffness: f32 = 185.0,
     track_damping: f32 = 25.0,
     detail_stiffness: f32 = 205.0,

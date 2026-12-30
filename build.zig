@@ -6,7 +6,6 @@ const DistMode = enum {
 };
 
 const lua_c_sources = [_][]const u8{
-    // CORE_O
     "lapi.c",
     "lcode.c",
     "lctype.c",
@@ -27,7 +26,6 @@ const lua_c_sources = [_][]const u8{
     "lundump.c",
     "lvm.c",
     "lzio.c",
-    // LIB_O
     "lauxlib.c",
     "lbaselib.c",
     "lcorolib.c",
@@ -42,7 +40,6 @@ const lua_c_sources = [_][]const u8{
     "linit.c",
 };
 
-// Strictly built-in Windows OS system libraries (zero external runtime DLLs)
 const gfx_win_libs = [_][]const u8{
     "d3d11",
     "dxgi",
@@ -195,7 +192,6 @@ pub fn build(b: *std.Build) void {
     app_build_options.addOption([:0]const u8, "api_secret", api_secret_z);
     app_build_options.addOption(bool, "has_embedded_config", include_config.len > 0 or resolved_api_base_url.len > 0);
 
-    // Test options always use dynamic gekkahima_core.dll + sqlite3.dll and never embed production secrets
     const test_build_options = b.addOptions();
     test_build_options.addOption(bool, "is_portable", false);
     test_build_options.addOption(bool, "static_core", false);
@@ -208,7 +204,6 @@ pub fn build(b: *std.Build) void {
     const lua_src = lua_dep.path("src");
     const sqlite_dep = b.dependency("sqlite3", .{});
 
-    // ── Shared static Lua 5.5.1 (used by Zig unit tests) ──
     const lua_static_mod = b.createModule(.{
         .target = target,
         .optimize = optimize,
@@ -231,7 +226,6 @@ pub fn build(b: *std.Build) void {
         .root_module = lua_static_mod,
     });
 
-    // ── Shared sqlite3.dll (used by -Ddist=installed AND by unit tests) ──
     const sqlite_dll_mod = b.createModule(.{
         .target = target,
         .optimize = optimize,
@@ -254,7 +248,6 @@ pub fn build(b: *std.Build) void {
         .h_dir = .disabled,
     });
 
-    // ── Shared Free Pascal 3.2.4 directory prep + gekkahima_core.dll (for installed & tests) ──
     const prep_fpc_dirs = b.addSystemCommand(&.{
         "cmd.exe",
         "/c",
@@ -290,13 +283,11 @@ pub fn build(b: *std.Build) void {
     );
     install_core_dll.step.dependOn(&fpc_core_cmd.step);
 
-    // ── Distribution Build Branch: `installed` (modular) vs `portable` (Approach B single-file) ──
     var staged_exe_path: []const u8 = undefined;
 
     if (dist == .installed) {
         staged_exe_path = "zig-out\\installed\\GekkaHimaLauncher.exe";
 
-        // 1. lua55.dll
         const lua_dll_mod = b.createModule(.{
             .target = target,
             .optimize = optimize,
@@ -326,7 +317,6 @@ pub fn build(b: *std.Build) void {
             .h_dir = .disabled,
         });
 
-        // 2. gekkahima_gfx.dll (C++17, -fno-exceptions -fno-rtti, zero libstdc++)
         const gfx_mod = b.createModule(.{
             .target = target,
             .optimize = optimize,
@@ -361,7 +351,6 @@ pub fn build(b: *std.Build) void {
             .h_dir = .disabled,
         });
 
-        // 3. GekkaHimaLauncher.exe (Zig UI shell linking lua55.dll + gekkahima_gfx.dll)
         const app_mod = b.createModule(.{
             .root_source_file = b.path("ui/main.zig"),
             .target = target,
@@ -397,7 +386,6 @@ pub fn build(b: *std.Build) void {
             .pdb_dir = .disabled,
         });
 
-        // 4. Read-only distribution assets
         const install_theme = b.addInstallFileWithDir(
             b.path("themes/fluent_dark.lua"),
             installed_dir,
@@ -431,10 +419,6 @@ pub fn build(b: *std.Build) void {
         }
         b.getInstallStep().dependOn(&install_notices.step);
     } else {
-        // ── Approach B: True Single-File Portable Executable (zig-out/portable/GekkaHimaLauncher_x64-portable.exe) ──
-        // Zig compiles UI + Lua 5.5.1 + Direct2D/DComp + SQLite 3.55.0 + UCRT shim + compiler-rt into one static archive;
-        // Free Pascal 3.2.4 compiles the GUI program + all gh_*.pas units (with static SQLite & static core exports)
-        // and links everything into a single native x64 PE executable with ZERO companion DLLs.
         staged_exe_path = "zig-out\\portable\\GekkaHimaLauncher_x64-portable.exe";
 
         const portable_ui_mod = b.createModule(.{
@@ -452,7 +436,6 @@ pub fn build(b: *std.Build) void {
             .root_source_file = embedded_cfg_path,
         });
 
-        // Lua 5.5.1 static C sources
         portable_ui_mod.addIncludePath(lua_src);
         portable_ui_mod.addCSourceFiles(.{
             .root = lua_src,
@@ -465,14 +448,12 @@ pub fn build(b: *std.Build) void {
             },
         });
 
-        // SQLite 3.55.0 static amalgamation (no __declspec(dllexport))
         portable_ui_mod.addIncludePath(sqlite_dep.path("."));
         portable_ui_mod.addCSourceFile(.{
             .file = sqlite_dep.path("sqlite3.c"),
             .flags = &sqlite_static_c_flags,
         });
 
-        // Direct2D 1.1 / DirectComposition / DirectWrite / WIC backend (static, zero libstdc++)
         portable_ui_mod.addIncludePath(b.path("ui/gfx"));
         portable_ui_mod.addCSourceFile(.{
             .file = b.path("ui/gfx/d2d_backend.cpp"),
@@ -486,7 +467,6 @@ pub fn build(b: *std.Build) void {
             },
         });
 
-        // Minimal UCRT / ___chkstk_ms / kernel32->ntdll thunk shim for clean --disable-auto-import linking
         portable_ui_mod.addCSourceFile(.{
             .file = b.path("ui/portable_crt_shim.c"),
             .flags = &.{
@@ -528,7 +508,6 @@ pub fn build(b: *std.Build) void {
         b.getInstallStep().dependOn(&link_portable_cmd.step);
     }
 
-    // ── `zig build run` & `zig build self-test` ──
     const run_staged = b.addSystemCommand(&.{staged_exe_path});
     run_staged.setCwd(b.path("."));
     run_staged.step.dependOn(b.getInstallStep());
@@ -541,7 +520,6 @@ pub fn build(b: *std.Build) void {
     const self_test_step = b.step("self-test", "Run headless Direct2D/DirectComposition/Lua/FPC/SQLite smoke test");
     self_test_step.dependOn(&run_self_test.step);
 
-    // ── `zig build test` — Zig unit tests + Free Pascal fcl-fpcunit tests ──
     const test_mod = b.createModule(.{
         .root_source_file = b.path("ui/tests.zig"),
         .target = target,
@@ -605,7 +583,6 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_zig_tests.step);
     test_step.dependOn(&fpc_test_run.step);
 
-    // ── `zig build installer` — Build Inno Setup 6 x64 Installer from zig-out/installed/ ──
     const installer_step = b.step("installer", "Stage modular installed build and compile Inno Setup 6 x64 Setup.exe");
     const installer_cmd = b.addSystemCommand(&.{
         "powershell.exe",
@@ -631,7 +608,6 @@ pub fn build(b: *std.Build) void {
     }
     installer_step.dependOn(&installer_cmd.step);
 
-    // ── `zig build package` — Build both Setup.exe (installed) and single-file Portable .exe ──
     const package_step = b.step("package", "Build both Inno Setup x64 installer (.exe) and single-file Portable (.exe) + SHA256SUMS.txt");
     const pkg_cmd = b.addSystemCommand(&.{
         "powershell.exe",

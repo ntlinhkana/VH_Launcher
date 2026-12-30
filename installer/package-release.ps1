@@ -1,10 +1,4 @@
-﻿<#
-.SYNOPSIS
-    Packages GekkaHima Launcher native Windows x64 distributions:
-      - Mode "installer": compiles Inno Setup 6 Setup.exe from zig-out\installed\
-      - Mode "portable":  copies single-file zig-out\portable\GekkaHimaLauncher_x64-portable.exe to dist\
-      - Mode "all":       produces both Setup.exe and single-file Portable .exe plus SHA256SUMS.txt
-#>
+﻿
 param(
     [ValidateSet("installer", "portable", "all")]
     [string]$Mode = "all",
@@ -76,7 +70,6 @@ function Get-Sha256Hex([string]$Path) {
 
 $Produced = @()
 
-# ── 1. Inno Setup 6 x64 Installer (from modular zig-out\installed\) ───────────
 if ($Mode -eq "installer" -or $Mode -eq "all") {
     $RequiredInstalled = @(
         "GekkaHimaLauncher.exe",
@@ -127,7 +120,6 @@ if ($Mode -eq "installer" -or $Mode -eq "all") {
     $Produced += $SetupExePath
 }
 
-# ── 2. True Single-File Portable Executable (zero companion DLLs) ─────────────
 if ($Mode -eq "portable" -or $Mode -eq "all") {
     $PortableSrc = Join-Path $PortableDir "GekkaHimaLauncher_x64-portable.exe"
     if (-not (Test-Path $PortableSrc)) {
@@ -141,7 +133,6 @@ if ($Mode -eq "portable" -or $Mode -eq "all") {
     $Produced += $PortableOutPath
 }
 
-# ── 3. Generate SHA256SUMS.txt ────────────────────────────────────────────────
 if ($Produced.Count -gt 0) {
     $SumLines = @()
     foreach ($f in $Produced) {

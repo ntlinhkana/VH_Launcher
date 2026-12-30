@@ -1,11 +1,8 @@
 const std = @import("std");
 const d2d = @import("d2d.zig");
 
-/// DPI-independent crisp Direct2D vector icons (zero blurry bitmaps).
-
 pub fn drawBrandCrescent(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, accent_light: u32) void {
     const r = size * 0.44;
-    // Outer soft halo
     const glow_stops = [_]d2d.GradientStop{
         .{ .pos = 0.0, .argb = (0x55 << 24) | (accent_light & 0x00FFFFFF) },
         .{ .pos = 1.0, .argb = 0x00000000 },
@@ -20,7 +17,6 @@ pub fn drawBrandCrescent(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, accent_light:
         &glow_stops,
     );
 
-    // Crescent polygon built smoothly from outer arc + offset inner arc
     var pts: [48 * 2]f32 = undefined;
     var n: usize = 0;
     const outer_steps: usize = 24;
@@ -46,7 +42,6 @@ pub fn drawBrandCrescent(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, accent_light:
     }
     g.drawPolyline(pts[0 .. n * 2], 0xFFF2F7FF, 0, true, true);
 
-    // Tiny twin four-point star sparkle near upper-right horn
     const sx = cx + r * 0.56;
     const sy = cy - r * 0.50;
     const sr = size * 0.14;
@@ -186,7 +181,6 @@ pub fn drawRefresh(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, color: u32, angle_r
     }
     g.drawPolyline(&pts, color, sw, false, false);
 
-    // Rotate arrowhead cleanly around (cx, cy) by angle_rad
     const a0: f32 = -0.35;
     const lx0 = @cos(a0) * r;
     const ly0 = @sin(a0) * r;
@@ -247,7 +241,6 @@ pub fn drawShieldAlert(g: *d2d.Gfx, cx: f32, cy: f32, size: f32, color: u32) voi
     g.fillCircle(cx, cy + s * 0.46, sw * 0.62, color);
 }
 
-// Pixel-aligned Windows 11 caption glyphs
 pub fn drawCaptionMinimize(g: *d2d.Gfx, cx: f32, cy: f32, color: u32) void {
     g.drawLine(cx - 5.0, cy + 0.5, cx + 5.0, cy + 0.5, color, 1.0);
 }

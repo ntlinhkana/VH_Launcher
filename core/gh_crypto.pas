@@ -711,7 +711,6 @@ begin
   SetLength(OutData, 0);
   ErrMsg := '';
   Len := Length(Compressed);
-  // RFC 1952 gzip header (minimum 10 bytes + 8 byte trailer)
   if (Len < 18) or (Compressed[0] <> $1F) or (Compressed[1] <> $8B) or (Compressed[2] <> 8) then
   begin
     ErrMsg := 'Invalid gzip header';
@@ -719,26 +718,22 @@ begin
   end;
   Flags := Compressed[3];
   Pos := 10;
-  // FEXTRA
   if (Flags and $04) <> 0 then
   begin
     if Pos + 2 > Len - 8 then begin ErrMsg := 'Truncated gzip FEXTRA'; Exit(False); end;
     XLen := Compressed[Pos] or (Compressed[Pos + 1] shl 8);
     Inc(Pos, 2 + XLen);
   end;
-  // FNAME
   if (Flags and $08) <> 0 then
   begin
     while (Pos < Len - 8) and (Compressed[Pos] <> 0) do Inc(Pos);
     Inc(Pos);
   end;
-  // FCOMMENT
   if (Flags and $10) <> 0 then
   begin
     while (Pos < Len - 8) and (Compressed[Pos] <> 0) do Inc(Pos);
     Inc(Pos);
   end;
-  // FHCRC
   if (Flags and $02) <> 0 then
     Inc(Pos, 2);
 

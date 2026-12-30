@@ -104,7 +104,6 @@ function GhExtractRelativeFromBackupPath(
 
 function GhCollectPackagePatchFiles(const PackageRoot: UTF8String; out Files: TPatchFileArray): Boolean;
 
-// Core install engine (works both live and in offline deterministic unit tests)
 function GhInstallPatchResolved(
   Storage: TGhStorage;
   const AppDataDir: UTF8String;
@@ -555,7 +554,6 @@ begin
   if not Storage.SetGameDir(Game.Id, GameRoot, ErrMsg) then
     Exit(False);
 
-  // Cache metadata immediately so offline uninstall & run_game always have accurate info
   CachedMeta.GameId := Game.Id;
   CachedMeta.Slug := Game.Slug;
   CachedMeta.Title := Game.Title;
@@ -592,7 +590,6 @@ begin
     );
     UseExternalBackup := GhUsesRenpyBackupExternal(Game.HasEngineProfileId, Game.EngineProfileId, Cfg.EngineProfiles);
 
-    // Reuse intact backup dir from prior successful install so original game files are never clobbered
     HasExistingBackup := False;
     if Storage.GetLatestSuccessfulInstall(Game.Id, HasExistingBackup, ExistingVer, ExistingBackupDir, IgnErr) then
     begin
@@ -614,7 +611,6 @@ begin
       SkipPermanentBackup := False;
     end;
 
-    // Transactional rollback staging directory for this install attempt
     if not GhCreateTempSubdir('gekkahima-rb', RollbackTempDir, ErrMsg) then
       Exit(False);
 
@@ -643,7 +639,6 @@ begin
         Break;
       end;
 
-      // 1. Obtain & decrypt & decompress & verify payload BEFORE touching target file on disk
       if HasPackage then
       begin
         if not GhSafeJoin(ContentRoot, FilesToPatch[I].RelativePath, SourcePath, ErrMsg) then
@@ -730,7 +725,6 @@ begin
         end;
       end;
 
-      // 2. Snapshot current target into transactional rollback staging AND permanent backup (if first install)
       TargetExisted := GhFileExists(TargetPath);
       RbPath := GhJoinPath(RollbackTempDir, IntToStr(I) + '.bak');
       if TargetExisted then
@@ -757,10 +751,8 @@ begin
         end;
       end;
 
-      // 3. Write patched file to target
       if not GhWriteAllBytes(TargetPath, PlainBytes, ErrMsg, IsLocked) then
       begin
-        // Target write failed (e.g. locked file) -> trigger full rollback of all earlier files!
         Failed := True;
         Break;
       end;
@@ -979,7 +971,6 @@ begin
     Exit(False);
   end;
 
-  // Offline-first resilience: try live API if allowed, fall back seamlessly to cached game metadata!
   GotApi := False;
   if AllowNetworkLookup then
     GotApi := GhApiGetLatestPatch(Cfg, GameId, ApiGame, ApiManifest, IgnKey, IgnVer, IgnErr);

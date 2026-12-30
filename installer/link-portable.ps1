@@ -1,11 +1,3 @@
-<#
-.SYNOPSIS
-    Approach B single-file portable linker for GekkaHima Launcher (x86_64-win64).
-    Takes Zig's static archive (UI + Direct2D/DComp + Lua 5.5.1 + SQLite 3.55.0 + CRT shim + compiler-rt),
-    repacks it into GNU ar format, compiles the thin Free Pascal 3.2.4 GUI program (gekkahima_portable.lpr)
-    with static SQLite & static core exports, merges .xdata/.pdata sections cleanly, embeds the app icon
-    resource (ui/app.rc), and links into a single self-contained executable with ZERO companion DLLs.
-#>
 param(
     [Parameter(Mandatory = $true)][string]$StaticLib,
     [Parameter(Mandatory = $true)][string]$OutExe,
@@ -45,8 +37,6 @@ if (Test-Path $ObjDir) {
 }
 New-Item -ItemType Directory -Force -Path $ObjDir | Out-Null
 
-# 1. Repack LLVM/MSVC static archive (.lib) into GNU ar archive (.a) with unique short names
-#    so FPC's x86_64-win64-ld.exe reads every COFF member cleanly without basename collisions.
 if (-not ("GhArRepacker" -as [type])) {
     Add-Type -TypeDefinition @"
 using System;
@@ -86,11 +76,6 @@ if ($objCount -le 0) {
 $GnuUiArchive = Join-Path $WorkDir "libgekkahima_portable_ui.a"
 if (Test-Path $GnuUiArchive) { Remove-Item $GnuUiArchive -Force }
 
-# LLVM emits COFF weak externals in compiler_rt as ".weak.<sym>.default" + weak alias "<sym>"
-# along with LLD-specific .drectve "-exclude-symbols:" directives. GNU ld 2.26 ignores those
-# weak-external aliases and warns on .drectve. Normalize any compiler_rt object cleanly via
-# objcopy (-R .drectve + promote .weak.<sym>.default -> <sym>) and pack into a separate static
-# archive scanned AFTER libgekkahima_portable_ui.a so --gc-sections pulls only needed helpers.
 $CompilerRtArchive = $null
 $ArchiveObjs = @()
 $RtObjs = @()
@@ -104,7 +89,6 @@ try {
             if ($line -match '\sT\s+(\.weak\.([^.\s]+)\.default)$') {
                 $weakFull = $matches[1]
                 $targetSym = $matches[2]
-                # Skip CRT/string functions already provided by ucrtbase.dll to avoid duplicate defs
                 if ($targetSym -notin @("memcpy","memmove","memset","memcmp","strlen","bcmp")) {
                     if (-not $seen.ContainsKey($weakFull)) {
                         $seen[$weakFull] = $true
@@ -136,14 +120,11 @@ try {
     Pop-Location
 }
 
-# 2. Compile Win32 icon resource (ui/app.rc -> app_res.o) for native Windows Explorer/Taskbar icon
 $AppRc   = Join-Path $NativeRoot "ui\app.rc"
 $AppResO = Join-Path $WorkDir "app_res.o"
 & $Windres -O coff --target=pe-x86-64 -I (Join-Path $NativeRoot "ui") $AppRc $AppResO
 if ($LASTEXITCODE -ne 0) { throw "x86_64-win64-windres failed with exit code $LASTEXITCODE" }
 
-# 3. Compile thin Free Pascal 3.2.4 GUI program (-dGH_STATIC_SQLITE -dGH_STATIC_CORE -s)
-#    Clean previous link*.res files so we deterministically pick the fresh one.
 Get-ChildItem $WorkDir -Filter "link*.res" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 
 Push-Location $WorkDir
@@ -162,7 +143,6 @@ try {
     Pop-Location
 }
 
-# Assemble any pending .s files emitted by -s (program entry + any newly compiled units)
 Get-ChildItem $UnitsDir -Filter "*.s" -ErrorAction SilentlyContinue | ForEach-Object {
     $oPath = [IO.Path]::ChangeExtension($_.FullName, ".o")
     & $AsPath --64 -o $oPath $_.FullName
@@ -175,10 +155,6 @@ if (-not $ResFile) {
     throw "FPC did not emit link*.res in $WorkDir"
 }
 
-# 4. Patch FPC's linker script cleanly:
-#    - Collapse .xdata.* and .pdata.* into single PE sections (keeps total PE sections <= 10)
-#    - Place .rsrc BEFORE .idata (and include app_res.o in INPUT) so GNU ld 2.26 computes
-#      SizeOfImage accurately across .rsrc instead of truncating SizeOfImage before .rsrc.
 $resText = Get-Content $ResFile.FullName -Raw
 $resFixed = $resText `
     -replace '\*\(\.pdata\)', 'KEEP(*(.pdata .pdata.*))' `
@@ -188,16 +164,11 @@ $resFixed = $resText `
 $FixedResPath = Join-Path $WorkDir "link_portable.res"
 Set-Content -Path $FixedResPath -Value $resFixed -Encoding ASCII
 
-# 5. Final link with x86_64-win64-ld.exe:
-#    - GUI subsystem (--subsystem windows) + FPC WinMain entry (_WinMainCRTStartup)
-#    - --disable-auto-import guarantees ZERO broken __fu* IAT pseudo-relocations
-#    - Uses C:\Windows\Sysnative (true 64-bit System32 from 32-bit WOW64 ld.exe) for pure Windows OS DLLs only
 $OutExeFull = if ([IO.Path]::IsPathRooted($OutExe)) { $OutExe } else { Join-Path $NativeRoot $OutExe }
 $OutDir = Split-Path -Parent $OutExeFull
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 if (Test-Path $OutExeFull) { Remove-Item $OutExeFull -Force }
 
-# 32-bit WOW64 x86_64-win64-ld.exe (under i386-win32) sees real 64-bit OS DLLs via C:\Windows\Sysnative
 $Sys64Dir = if ([Environment]::Is64BitOperatingSystem -and ($LdPath -like "*i386-win32*")) {
     "C:\Windows\Sysnative"
 } else {

@@ -51,7 +51,6 @@ begin
   WorkDir := '';
   ErrMsg := '';
 
-  // 1. Prefer exact saved executable path from cached metadata (fixes legacy multi-exe heuristic bug)
   FoundMeta := Storage.LoadCachedGameMeta(GameId, FoundMeta, Meta, IgnErr) and FoundMeta;
   if FoundMeta and (Meta.GameExePath <> '') and GhFileExists(Meta.GameExePath) then
   begin
@@ -60,7 +59,6 @@ begin
     Exit(True);
   end;
 
-  // 2. Fall back to game_dirs discovery
   if not Storage.GetGameDir(GameId, FoundDir, WorkDir, ErrMsg) then Exit(False);
   if (not FoundDir) or (WorkDir = '') then
   begin
@@ -105,7 +103,6 @@ begin
       Exit(False);
     end;
 
-    // Pass A: matches slug directly
     if PreferredSlug <> '' then
       for I := 0 to ExeList.Count - 1 do
       begin
@@ -117,7 +114,6 @@ begin
         end;
       end;
 
-    // Pass B: non-uninstaller / non-setup executable
     for I := 0 to ExeList.Count - 1 do
     begin
       LowerStem := LowerCase(GhFileName(UTF8String(ExeList[I])));
