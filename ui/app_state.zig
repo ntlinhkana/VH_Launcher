@@ -327,7 +327,7 @@ pub const AppState = struct {
     tilt_y_spring: spring.Spring = spring.Spring.init(0.0),
     detail_scroll: spring.Spring = spring.Spring.init(0.0),
     detail_max_scroll: f32 = 0.0,
-    detail_hero_h: f32 = 420.0,
+    detail_hero_h: f32 = 324.0,
     settings_scroll: spring.Spring = spring.Spring.init(0.0),
     settings_max_scroll: f32 = 0.0,
     refresh_spinner: spring.RefreshSpinner = .{},
@@ -688,9 +688,23 @@ pub const AppState = struct {
         var idxs: [64]usize = undefined;
         var count: usize = 0;
         var cur_pos: ?usize = null;
+        if (self.screen == .detail and !self.confirm_uninstall_open) {
+            for (0..self.hit_count) |i| {
+                const h = self.hits[i];
+                if (h.kind == .detail_back) {
+                    if (h.kind == self.focus_kind and h.index == self.focus_index) {
+                        cur_pos = count;
+                    }
+                    idxs[count] = i;
+                    count += 1;
+                    break;
+                }
+            }
+        }
         for (0..self.hit_count) |i| {
             const h = self.hits[i];
             if (!isFocusable(h.kind)) continue;
+            if (self.screen == .detail and !self.confirm_uninstall_open and h.kind == .detail_back) continue;
             if (h.kind == self.focus_kind and h.index == self.focus_index) {
                 cur_pos = count;
             }
@@ -713,6 +727,11 @@ pub const AppState = struct {
         self.focus_kind = target.kind;
         self.focus_index = target.index;
         return true;
+    }
+
+    pub fn hasPendingSpringWork(self: *const AppState) bool {
+        return @abs(self.pivot_x_spring.value - self.pivot_x_spring.target) > 0.08 or
+            @abs(self.pivot_w_spring.value - self.pivot_w_spring.target) > 0.08;
     }
 
     pub fn blendedPalette(self: *const AppState) Palette {
@@ -952,12 +971,85 @@ test "confirm uninstall modal opens with cancel default focus and traps keyboard
     try std.testing.expect(!app.confirm_uninstall_open);
 }
 
+test "hasPendingSpringWork detects pivot target updated during render and settles to idle" {
+    var app = AppState.init(.{}, "test");
+    app.pivot_x_spring.snap(0.0);
+    app.pivot_w_spring.snap(92.0);
+    try std.testing.expect(!app.hasPendingSpringWork());
+
+    app.pivot_x_spring.target = 220.0;
+    try std.testing.expect(app.hasPendingSpringWork());
+
+    var i: usize = 0;
+    while (i < 120) : (i += 1) {
+        if (!app.tick(1.0 / 60.0)) break;
+    }
+    try std.testing.expect(!app.hasPendingSpringWork());
+    try std.testing.expectEqual(@as(f32, 220.0), app.pivot_x_spring.value);
+}
+
+test "moveFocus visits detail_back first on Detail screen regardless of z-order push position" {
+    var app = AppState.init(.{}, "test");
+    app.screen = .detail;
+    app.clearHits();
+    app.pushHit(.detail_primary_cta, 0, .{ .x = 80, .y = 260, .w = 136, .h = 38 }, true);
+    app.pushHit(.pivot_overview, 0, .{ .x = 80, .y = 350, .w = 90, .h = 38 }, true);
+    app.pushHit(.detail_back, 0, .{ .x = 80, .y = 54, .w = 104, .h = 34 }, true);
+
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.detail_back, app.focus_kind);
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.detail_primary_cta, app.focus_kind);
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.pivot_overview, app.focus_kind);
+}
+
 test "isTooltipAnchorVisible hides off-screen detail_exe_picker and shows titlebar anchors" {
     try std.testing.expect(isTooltipAnchorVisible(.title_refresh, .{ .x = 1000, .y = 4, .w = 34, .h = 32 }, 40.0, 800.0, .home));
     try std.testing.expect(isTooltipAnchorVisible(.detail_exe_picker, .{ .x = 44, .y = 260, .w = 320, .h = 38 }, 40.0, 800.0, .detail));
     try std.testing.expect(!isTooltipAnchorVisible(.detail_exe_picker, .{ .x = 44, .y = -10, .w = 320, .h = 38 }, 40.0, 800.0, .detail));
     try std.testing.expect(!isTooltipAnchorVisible(.detail_exe_picker, .{ .x = 44, .y = 810, .w = 320, .h = 38 }, 40.0, 800.0, .detail));
     try std.testing.expect(!isTooltipAnchorVisible(.detail_exe_picker, .{ .x = 44, .y = 260, .w = 320, .h = 38 }, 40.0, 800.0, .settings));
+}
+
+pub fn formatHistoryMessage(raw: []const u8, buf: []u8) []const u8 {
+    if (std.mem.eql(u8, raw, "Patch completed successfully")) {
+        return "Đã cài đặt bản Việt hóa thành công.";
+    }
+    if (std.mem.indexOf(u8, raw, " file ") == null) return raw;
+    var out_len: usize = 0;
+    var pos: usize = 0;
+    while (std.mem.indexOfPos(u8, raw, pos, " file ")) |idx| {
+        const chunk = raw[pos..idx];
+        const rep = " tệp ";
+        if (out_len + chunk.len + rep.len > buf.len) return raw;
+        @memcpy(buf[out_len .. out_len + chunk.len], chunk);
+        out_len += chunk.len;
+        @memcpy(buf[out_len .. out_len + rep.len], rep);
+        out_len += rep.len;
+        pos = idx + " file ".len;
+    }
+    const tail = raw[pos..];
+    if (out_len + tail.len > buf.len) return raw;
+    @memcpy(buf[out_len .. out_len + tail.len], tail);
+    out_len += tail.len;
+    return buf[0..out_len];
+}
+
+test "formatHistoryMessage localizes legacy English and file wording" {
+    var buf: [256]u8 = undefined;
+    try std.testing.expectEqualStrings(
+        "Đã cài đặt bản Việt hóa thành công.",
+        formatHistoryMessage("Patch completed successfully", &buf),
+    );
+    try std.testing.expectEqualStrings(
+        "Đã gỡ bản Việt hóa và khôi phục 2 tệp từ bản sao lưu.",
+        formatHistoryMessage("Đã gỡ bản Việt hóa và khôi phục 2 file từ bản sao lưu.", &buf),
+    );
+    try std.testing.expectEqualStrings(
+        "Đã gỡ bản Việt hóa và khôi phục 2 tệp từ bản sao lưu.",
+        formatHistoryMessage("Đã gỡ bản Việt hóa và khôi phục 2 tệp từ bản sao lưu.", &buf),
+    );
 }
 
 test "stepCarousel syncs focused card index when a card holds keyboard focus" {

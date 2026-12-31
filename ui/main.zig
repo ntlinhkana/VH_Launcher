@@ -1202,6 +1202,9 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                     } else {
                         c.requestRedraw();
                     }
+                    if (state.hasTooltip(c.app.hover_kind)) {
+                        c.ensureAnimRunning();
+                    }
                     return 0;
                 }
             }
@@ -1669,6 +1672,9 @@ pub fn runApp() !void {
             }
             ctx.needs_redraw = false;
             ctx.paintNow();
+            if (!ctx.anim_running and ctx.app.hasPendingSpringWork()) {
+                ctx.ensureAnimRunning();
+            }
         } else {
             if (GetMessageW(&msg, null, 0, 0) <= 0) break;
             _ = TranslateMessage(&msg);

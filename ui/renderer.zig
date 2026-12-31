@@ -201,7 +201,7 @@ pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
         drawOfflineBanner(g, app, pal, w, detail_t, allow_under_hits);
     }
 
-    drawTitlebar(g, app, pal, w, detail_t, settings_t, allow_bg_hits);
+    drawTitlebar(g, app, pal, w, detail_t, settings_t, allow_bg_hits, modal_t <= 0.005);
 
     if (modal_t > 0.005) {
         drawConfirmUninstallModal(g, app, w, h, modal_t);
@@ -345,7 +345,31 @@ fn drawEmptyOrLoadingHome(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette,
     }
 }
 
-fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, detail_t: f32, settings_t: f32, allow_action_hits: bool) void {
+fn drawCaptionButtons(g: *d2d.Gfx, app: *state.AppState, w: f32) void {
+    const tb_h: f32 = @floatFromInt(app.tokens.titlebar_height);
+    const cap_w: f32 = @floatFromInt(app.tokens.caption_btn_width);
+    const close_r = d2d.Rect{ .x = w - cap_w, .y = 0, .w = cap_w, .h = tb_h };
+    const max_r = d2d.Rect{ .x = w - cap_w * 2.0, .y = 0, .w = cap_w, .h = tb_h };
+    const min_r = d2d.Rect{ .x = w - cap_w * 3.0, .y = 0, .w = cap_w, .h = tb_h };
+
+    if (app.hover_kind == .caption_min) g.fillRect(min_r, 0x18FFFFFF);
+    icons.drawCaptionMinimize(g, min_r.x + min_r.w * 0.5, min_r.y + min_r.h * 0.5, 0xE6FFFFFF);
+    app.pushHit(.caption_min, 0, min_r, false);
+
+    if (app.hover_kind == .caption_max) g.fillRect(max_r, 0x18FFFFFF);
+    if (app.is_maximized) {
+        icons.drawCaptionRestore(g, max_r.x + max_r.w * 0.5, max_r.y + max_r.h * 0.5, 0xE6FFFFFF);
+    } else {
+        icons.drawCaptionMaximize(g, max_r.x + max_r.w * 0.5, max_r.y + max_r.h * 0.5, 0xE6FFFFFF);
+    }
+    app.pushHit(.caption_max, 0, max_r, false);
+
+    if (app.hover_kind == .caption_close) g.fillRect(close_r, app.tokens.danger);
+    icons.drawCaptionClose(g, close_r.x + close_r.w * 0.5, close_r.y + close_r.h * 0.5, 0xF5FFFFFF);
+    app.pushHit(.caption_close, 0, close_r, false);
+}
+
+fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, detail_t: f32, settings_t: f32, allow_action_hits: bool, draw_captions: bool) void {
     const tb_h: f32 = @floatFromInt(app.tokens.titlebar_height);
     const over_hero = (detail_t > 0.55) and (settings_t < 0.5);
 
@@ -372,10 +396,8 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
     );
 
     const cap_w: f32 = @floatFromInt(app.tokens.caption_btn_width);
-    const close_r = d2d.Rect{ .x = w - cap_w, .y = 0, .w = cap_w, .h = tb_h };
-    const max_r = d2d.Rect{ .x = w - cap_w * 2.0, .y = 0, .w = cap_w, .h = tb_h };
-    const min_r = d2d.Rect{ .x = w - cap_w * 3.0, .y = 0, .w = cap_w, .h = tb_h };
-    const gear_r = d2d.Rect{ .x = min_r.x - 40.0, .y = 4.0, .w = 34.0, .h = tb_h - 8.0 };
+    const min_x = w - cap_w * 3.0;
+    const gear_r = d2d.Rect{ .x = min_x - 40.0, .y = 4.0, .w = 34.0, .h = tb_h - 8.0 };
     const ref_r = d2d.Rect{ .x = gear_r.x - 38.0, .y = 4.0, .w = 34.0, .h = tb_h - 8.0 };
 
     const ref_hover = app.hover_kind == .title_refresh;
@@ -420,21 +442,9 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
     );
     if (allow_action_hits) app.pushHit(.title_settings, 0, gear_r, true);
 
-    if (app.hover_kind == .caption_min) g.fillRect(min_r, 0x18FFFFFF);
-    icons.drawCaptionMinimize(g, min_r.x + min_r.w * 0.5, min_r.y + min_r.h * 0.5, 0xE6FFFFFF);
-    app.pushHit(.caption_min, 0, min_r, false);
-
-    if (app.hover_kind == .caption_max) g.fillRect(max_r, 0x18FFFFFF);
-    if (app.is_maximized) {
-        icons.drawCaptionRestore(g, max_r.x + max_r.w * 0.5, max_r.y + max_r.h * 0.5, 0xE6FFFFFF);
-    } else {
-        icons.drawCaptionMaximize(g, max_r.x + max_r.w * 0.5, max_r.y + max_r.h * 0.5, 0xE6FFFFFF);
+    if (draw_captions) {
+        drawCaptionButtons(g, app, w);
     }
-    app.pushHit(.caption_max, 0, max_r, false);
-
-    if (app.hover_kind == .caption_close) g.fillRect(close_r, app.tokens.danger);
-    icons.drawCaptionClose(g, close_r.x + close_r.w * 0.5, close_r.y + close_r.h * 0.5, 0xF5FFFFFF);
-    app.pushHit(.caption_close, 0, close_r, false);
 }
 
 const HomeMetrics = struct {
@@ -751,7 +761,8 @@ fn drawActiveHero(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32, detai
 
     const sx = m.cx - m.pw * 0.5;
     const sy = m.top_y;
-    const hero_h = @max(app.tokens.detail_hero_height, app.detail_hero_h);
+    const fallback_hero_h: f32 = if (h < 640.0) 268.0 else 324.0;
+    const hero_h = if (app.detail_hero_h > 0.0) app.detail_hero_h else fallback_hero_h;
 
     const r = d2d.Rect{
         .x = spring.lerp(sx, 0.0, detail_t),
@@ -851,7 +862,8 @@ fn drawDetailView(
     g.pushOpacity(ui_alpha);
 
     const hero_y = -scroll_y;
-    var flow_y = hero_y + 106.0 + shift_y;
+    const base_hero_h: f32 = if (h < 640.0) 268.0 else 324.0;
+    const btn_h: f32 = 38.0;
 
     const ver_disp = if (game.vietnamese_version.len > 0) game.vietnamese_version.slice() else "0.0.0";
     const engine_disp = state.friendlyEngineName(game.engine_profile.slice());
@@ -862,8 +874,19 @@ fn drawDetailView(
     }) catch ver_disp;
     const meta_m = g.measureText(meta_txt, .body_semibold, 13.0, @max(120.0, content_w - 130.0), 24.0, true);
     const meta_w = @min(meta_m.width + 10.0, content_w);
+    const meta_inline = meta_w + 110.0 <= content_w;
+    const meta_h: f32 = if (meta_inline) 30.0 else 58.0;
+
+    const title_sz: f32 = if (w < 860.0) 24.0 else 30.0;
+    const title_m = g.measureText(game.title.slice(), .display_bold, title_sz, content_w, 240.0, false);
+    const title_h = @max(34.0, @ceil(title_m.height) + 4.0);
+
+    const est_block_h = meta_h + title_h + 16.0 + btn_h + 20.0;
+    const anchored_y = hero_y + base_hero_h - est_block_h + shift_y;
+    var flow_y = @max(hero_y + 102.0 + shift_y, anchored_y);
+
     g.drawText(meta_txt, .body_semibold, 13.0, .{ .x = pad_x, .y = flow_y, .w = meta_w, .h = 24.0 }, pal.accent_light, .left, .center, true);
-    if (meta_w + 110.0 <= content_w) {
+    if (meta_inline) {
         drawStatusPill(g, app, game.release_state, pad_x + meta_w + 8.0, flow_y, false, 1.0);
         flow_y += 30.0;
     } else {
@@ -871,21 +894,10 @@ fn drawDetailView(
         flow_y += 58.0;
     }
 
-    const title_sz: f32 = if (w < 860.0) 24.0 else 30.0;
-    const title_m = g.measureText(game.title.slice(), .display_bold, title_sz, content_w, 240.0, false);
-    const title_h = @max(34.0, @ceil(title_m.height) + 4.0);
     g.drawText(game.title.slice(), .display_bold, title_sz, .{ .x = pad_x, .y = flow_y, .w = content_w, .h = title_h }, app.tokens.ink, .left, .top, false);
-    flow_y += title_h + 8.0;
-
-    if (game.description.len > 0) {
-        const hero_hook_w = @min(680.0, content_w);
-        g.drawText(game.description.slice(), .body_regular, 13.5, .{ .x = pad_x, .y = flow_y, .w = hero_hook_w, .h = 22.0 }, app.tokens.ink_2, .left, .center, true);
-        flow_y += 28.0;
-    }
-    flow_y += 12.0;
+    flow_y += title_h + 16.0;
 
     var bar_y = flow_y;
-    const btn_h: f32 = 38.0;
     var cur_x = pad_x;
     const max_x = pad_x + content_w;
     const is_soon = game.release_state == .coming_soon;
@@ -952,26 +964,28 @@ fn drawDetailView(
             cur_x = pad_x;
             bar_y += btn_h + 10.0;
         }
-        const path_w = if (wrap_path) @min(560.0, content_w) else @min(440.0, @max(180.0, max_x - cur_x));
+        const path_w = if (wrap_path) @min(560.0, content_w) else @min(520.0, @max(180.0, max_x - cur_x));
         const path_r = d2d.Rect{ .x = cur_x, .y = bar_y, .w = path_w, .h = btn_h };
         const path_hover = app.hover_kind == .detail_exe_picker;
-        g.fillRoundedRect(path_r, 8.0, if (path_hover) 0xD821242E else 0xB014171F);
-        if (path_hover) {
+        const path_pressed = app.isPressed(.detail_exe_picker, idx);
+        const pr = if (path_pressed) d2d.Rect{ .x = path_r.x, .y = path_r.y + 1.0, .w = path_r.w, .h = path_r.h } else path_r;
+        g.fillRoundedRect(pr, 8.0, if (path_pressed) 0xE60E1016 else if (path_hover) 0xD821242E else 0xB014171F);
+        if (path_hover and !path_pressed) {
             const rev = [_]d2d.GradientStop{
                 .{ .pos = 0.0, .argb = 0x1EFFFFFF },
                 .{ .pos = 1.0, .argb = 0x00FFFFFF },
             };
-            g.fillRadialGrad(path_r, 8.0, app.mouse_x, app.mouse_y, 90.0, 90.0, &rev);
+            g.fillRadialGrad(pr, 8.0, app.mouse_x, app.mouse_y, 90.0, 90.0, &rev);
         }
-        g.drawSpecularBorder(path_r, 8.0, if (path_hover) 0x42FFFFFF else 0x24FFFFFF, 0x14FFFFFF, 1.0);
-        icons.drawFolderOpen(g, path_r.x + 18.0, path_r.y + path_r.h * 0.5, 14.0, pal.accent_light);
+        g.drawSpecularBorder(pr, 8.0, if (path_pressed) 0x1CFFFFFF else if (path_hover) 0x42FFFFFF else 0x24FFFFFF, 0x14FFFFFF, 1.0);
+        icons.drawFolderOpen(g, pr.x + 18.0, pr.y + pr.h * 0.5, 14.0, pal.accent_light);
         const exe_txt = game.saved_exe_path.slice();
         const display_exe = if (exe_txt.len > 0) exe_txt else "Chọn tệp thực thi (.exe) của game...";
         g.drawText(
             display_exe,
             .mono,
             11.5,
-            .{ .x = path_r.x + 34.0, .y = path_r.y, .w = @max(60.0, path_r.w - 82.0), .h = path_r.h },
+            .{ .x = pr.x + 34.0, .y = pr.y, .w = @max(60.0, pr.w - 82.0), .h = pr.h },
             if (exe_txt.len > 0) app.tokens.ink_2 else app.tokens.ink_3,
             .left,
             .center,
@@ -981,7 +995,7 @@ fn drawDetailView(
             if (exe_txt.len > 0) "Đổi" else "Chọn",
             .body_semibold,
             12.0,
-            .{ .x = path_r.x + path_r.w - 46.0, .y = path_r.y, .w = 36.0, .h = path_r.h },
+            .{ .x = pr.x + pr.w - 46.0, .y = pr.y, .w = 36.0, .h = pr.h },
             pal.accent_light,
             .right,
             .center,
@@ -1010,9 +1024,11 @@ fn drawDetailView(
 
         const cancel_r = d2d.Rect{ .x = pad_x + prog_w - 58.0, .y = prog_y - 2.0, .w = 58.0, .h = 24.0 };
         const cancel_hover = app.hover_kind == .detail_cancel_install;
-        g.fillRoundedRect(cancel_r, 6.0, if (cancel_hover) app.tokens.danger_bg else 0x22C42B1C);
-        g.drawRoundedRect(cancel_r, 6.0, app.tokens.danger_border, 1.0);
-        g.drawText("Hủy", .body_semibold, 11.5, cancel_r, 0xFFFFB4AC, .center, .center, true);
+        const cancel_pressed = app.isPressed(.detail_cancel_install, idx);
+        const cr = if (cancel_pressed) d2d.Rect{ .x = cancel_r.x, .y = cancel_r.y + 1.0, .w = cancel_r.w, .h = cancel_r.h } else cancel_r;
+        g.fillRoundedRect(cr, 6.0, if (cancel_pressed) 0x52C42B1C else if (cancel_hover) app.tokens.danger_bg else 0x22C42B1C);
+        g.drawRoundedRect(cr, 6.0, app.tokens.danger_border, 1.0);
+        g.drawText("Hủy", .body_semibold, 11.5, cr, 0xFFFFB4AC, .center, .center, true);
         if (can_hit) app.pushHit(.detail_cancel_install, idx, cancel_r, true);
 
         const track_r = d2d.Rect{ .x = pad_x, .y = prog_y + 28.0, .w = prog_w, .h = 6.0 };
@@ -1075,9 +1091,9 @@ fn drawDetailView(
         after_bar_y = alert_y + alert_h + 16.0;
     }
 
-    const dyn_hero_h = @max(app.tokens.detail_hero_height, (after_bar_y - hero_y) + 12.0);
+    const dyn_hero_h = @max(base_hero_h, (after_bar_y - hero_y) + 12.0);
     app.detail_hero_h = dyn_hero_h;
-    const pivot_y = @max(hero_y + dyn_hero_h + 8.0 + shift_y * 1.2, after_bar_y + 6.0);
+    const pivot_y = @max(hero_y + dyn_hero_h + 6.0 + shift_y * 1.2, after_bar_y + 4.0);
     g.drawLine(pad_x, pivot_y + 38.0, pad_x + content_w, pivot_y + 38.0, app.tokens.rule, 1.0);
 
     var hist_count: usize = 0;
@@ -1091,25 +1107,28 @@ fn drawDetailView(
     const t1_lbl = std.fmt.bufPrint(&ver_tab_buf, "Phiên bản  {d}", .{game.version_count}) catch "Phiên bản";
     const t2_lbl = std.fmt.bufPrint(&hist_tab_buf, "Lịch sử  {d}", .{hist_count}) catch "Lịch sử";
 
-    const tabs = [_]struct { tab: state.PivotTab, hit: state.HitKind, label: []const u8, w: f32 }{
-        .{ .tab = .overview, .hit = .pivot_overview, .label = t0_lbl, .w = 92.0 },
-        .{ .tab = .versions, .hit = .pivot_versions, .label = t1_lbl, .w = 104.0 },
-        .{ .tab = .history, .hit = .pivot_history, .label = t2_lbl, .w = 92.0 },
+    const tabs = [_]struct { tab: state.PivotTab, hit: state.HitKind, label: []const u8 }{
+        .{ .tab = .overview, .hit = .pivot_overview, .label = t0_lbl },
+        .{ .tab = .versions, .hit = .pivot_versions, .label = t1_lbl },
+        .{ .tab = .history, .hit = .pivot_history, .label = t2_lbl },
     };
 
-    var rel_tx: f32 = 0.0;
+    const tab_pad_x: f32 = 10.0;
+    var rel_tx: f32 = -tab_pad_x;
     for (tabs) |tb| {
-        const tr = d2d.Rect{ .x = pad_x + rel_tx, .y = pivot_y, .w = tb.w, .h = 38.0 };
+        const tm = g.measureText(tb.label, .body_semibold, 13.5, 240.0, 34.0, true);
+        const tab_w = @ceil(tm.width) + tab_pad_x * 2.0;
+        const tr = d2d.Rect{ .x = pad_x + rel_tx, .y = pivot_y, .w = tab_w, .h = 38.0 };
         const is_sel = app.pivot_tab == tb.tab;
         const is_hov = app.hover_kind == tb.hit;
         if (is_sel) {
             if (!app.pivot_initialized) {
                 app.pivot_x_spring.snap(rel_tx);
-                app.pivot_w_spring.snap(tb.w);
+                app.pivot_w_spring.snap(tab_w);
                 app.pivot_initialized = true;
             } else {
                 app.pivot_x_spring.target = rel_tx;
-                app.pivot_w_spring.target = tb.w;
+                app.pivot_w_spring.target = tab_w;
             }
         }
         g.drawText(
@@ -1118,16 +1137,16 @@ fn drawDetailView(
             13.5,
             tr,
             if (is_sel) app.tokens.ink else if (is_hov) app.tokens.ink_2 else app.tokens.ink_3,
-            .left,
+            .center,
             .center,
             true,
         );
         if (can_hit) app.pushHit(tb.hit, 0, tr, true);
-        rel_tx += tb.w + 22.0;
+        rel_tx += tab_w + 10.0;
     }
 
     g.fillRoundedRect(
-        .{ .x = pad_x + app.pivot_x_spring.value, .y = pivot_y + 36.0, .w = app.pivot_w_spring.value - 12.0, .h = 2.5 },
+        .{ .x = pad_x + app.pivot_x_spring.value + tab_pad_x, .y = pivot_y + 36.0, .w = @max(16.0, app.pivot_w_spring.value - tab_pad_x * 2.0), .h = 2.5 },
         1.25,
         pal.accent_light,
     );
@@ -1287,9 +1306,11 @@ fn drawDetailView(
                     const hist_time_txt = formatTimestampLocal(item.installed_at.slice(), "", &hist_date_buf);
                     const time_y = ry + ht_h + 2.0;
                     const msg_y = if (hist_time_txt.len > 0) time_y + 22.0 else time_y;
+                    var msg_buf: [512]u8 = undefined;
+                    const disp_msg = state.formatHistoryMessage(item.message.slice(), &msg_buf);
                     var msg_h: f32 = 0.0;
-                    if (item.message.len > 0) {
-                        const msg_m = g.measureText(item.message.slice(), .body_regular, 13.0, content_w, 600.0, false);
+                    if (disp_msg.len > 0) {
+                        const msg_m = g.measureText(disp_msg, .body_regular, 13.0, content_w, 600.0, false);
                         msg_h = @max(20.0, @ceil(msg_m.height) + 4.0);
                     }
                     const bkp_y = if (msg_h > 0.0) msg_y + msg_h + 4.0 else msg_y;
@@ -1314,7 +1335,7 @@ fn drawDetailView(
                             g.drawText(hist_time_txt, .body_regular, 12.0, .{ .x = pad_x, .y = time_y, .w = content_w, .h = 20.0 }, app.tokens.ink_3, .left, .top, false);
                         }
                         if (msg_h > 0.0) {
-                            g.drawText(item.message.slice(), .body_regular, 13.0, .{ .x = pad_x, .y = msg_y, .w = content_w, .h = msg_h }, app.tokens.ink_2, .left, .top, false);
+                            g.drawText(disp_msg, .body_regular, 13.0, .{ .x = pad_x, .y = msg_y, .w = content_w, .h = msg_h }, app.tokens.ink_2, .left, .top, false);
                         }
                         if (bkp_h > 0.0) {
                             g.drawText(item.backup_dir.slice(), .mono, 11.0, .{ .x = pad_x, .y = bkp_y, .w = content_w, .h = bkp_h }, app.tokens.ink_4, .left, .top, false);
@@ -1641,10 +1662,10 @@ fn drawConfirmUninstallModal(g: *d2d.Gfx, app: *state.AppState, w: f32, h: f32, 
     if (fade <= 0.01) return;
 
     const tb_h: f32 = @floatFromInt(app.tokens.titlebar_height);
-    const cap_w: f32 = @floatFromInt(app.tokens.caption_btn_width);
     const can_hit = app.confirm_uninstall_open and modal_t > 0.35;
 
-    g.fillRect(.{ .x = 0.0, .y = 0.0, .w = @max(0.0, w - cap_w * 3.0), .h = tb_h }, spring.withAlpha(0xFF06080D, 0.56 * fade));
+    g.fillRect(.{ .x = 0.0, .y = 0.0, .w = w, .h = tb_h }, spring.withAlpha(0xFF06080D, 0.56 * fade));
+    drawCaptionButtons(g, app, w);
     const scrim_r = d2d.Rect{ .x = 0.0, .y = tb_h, .w = w, .h = @max(1.0, h - tb_h) };
     g.fillRect(scrim_r, spring.withAlpha(0xFF06080D, 0.72 * fade));
     if (can_hit) app.pushHit(.modal_scrim, 0, scrim_r, false);
@@ -1781,8 +1802,10 @@ fn drawOfflineBanner(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f
 
     const retry_r = d2d.Rect{ .x = r.x + r.w - retry_w - 6.0, .y = r.y + 4.0, .w = retry_w, .h = pill_h - 8.0 };
     const hov = app.hover_kind == .home_retry_catalog;
-    g.fillRoundedRect(retry_r, 6.0, if (hov) spring.withAlpha(pal.accent, 0.34) else 0x18FFFFFF);
-    g.drawText("Thử lại", .body_semibold, 11.5, retry_r, if (hov) 0xFFFFFFFF else pal.accent_light, .center, .center, true);
+    const prs = app.isPressed(.home_retry_catalog, 0);
+    const rr = if (prs) d2d.Rect{ .x = retry_r.x, .y = retry_r.y + 1.0, .w = retry_r.w, .h = retry_r.h } else retry_r;
+    g.fillRoundedRect(rr, 6.0, if (prs) spring.withAlpha(pal.accent, 0.22) else if (hov) spring.withAlpha(pal.accent, 0.34) else 0x18FFFFFF);
+    g.drawText("Thử lại", .body_semibold, 11.5, rr, if (hov or prs) 0xFFFFFFFF else pal.accent_light, .center, .center, true);
     if (allow_hits) app.pushHit(.home_retry_catalog, 0, retry_r, true);
 }
 
@@ -1793,7 +1816,8 @@ fn drawFocusRing(g: *d2d.Gfx, app: *const state.AppState, pal: state.Palette, w:
     const rad: f32 = switch (fh.kind) {
         .card => app.tokens.poster_radius,
         .chevron_left, .chevron_right => fh.rect.w * 0.5,
-        .title_refresh, .title_settings, .detail_cancel_install => 6.0,
+        .title_refresh, .title_settings, .detail_cancel_install, .pivot_overview, .pivot_versions, .pivot_history => 6.0,
+        .home_retry_catalog => if (app.offline_mode) @as(f32, 6.0) else @as(f32, 8.0),
         else => 8.0,
     };
     const ring_r = d2d.Rect{
@@ -1849,8 +1873,9 @@ fn drawTooltip(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32) void {
     const font: d2d.FontKind = if (is_mono) .mono else .body_medium;
     const sz: f32 = if (is_mono) 11.5 else 12.0;
     const m = g.measureText(tip_txt, font, sz, max_w - 20.0, 220.0, false);
-    const tip_w = @min(max_w, @max(72.0, @ceil(m.width) + 22.0));
-    const tip_h = @max(28.0, @ceil(m.height) + 14.0);
+    const single_line = @ceil(m.height) <= sz * 1.65;
+    const tip_w = @min(max_w, @max(44.0, @ceil(m.width) + 20.0));
+    const tip_h = @max(28.0, @ceil(m.height) + 12.0);
     const tr = state.clampTooltipRect(anchor_hit.rect, tip_w, tip_h, w, h);
 
     g.drawSoftShadow(tr, 6.0, 10.0, 4.0, 0.50);
@@ -1861,9 +1886,9 @@ fn drawTooltip(g: *d2d.Gfx, app: *const state.AppState, w: f32, h: f32) void {
         tip_txt,
         font,
         sz,
-        .{ .x = tr.x + 10.0, .y = tr.y + pad_y, .w = @max(40.0, tr.w - 20.0), .h = tr.h - pad_y },
+        .{ .x = tr.x + 10.0, .y = tr.y + pad_y, .w = @max(24.0, tr.w - 20.0), .h = tr.h - pad_y },
         app.tokens.ink,
-        .left,
+        if (single_line) .center else .left,
         .top,
         false,
     );

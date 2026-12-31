@@ -815,7 +815,7 @@ begin
       Exit(False);
     end;
 
-    Storage.WritePatchHistory(Game.Id, InstallVersion, BackupRoot, 'success', 'Patch completed successfully', IgnErr);
+    Storage.WritePatchHistory(Game.Id, InstallVersion, BackupRoot, 'success', 'Đã cài đặt bản Việt hóa thành công.', IgnErr);
     EmitProgress(ProgressCb, ProgressUserData, GH_STAGE_COMPLETE, 100, 0, 0, Int32(PatchedCount), Int32(Length(FilesToPatch)), '');
 
     Res.GameId := Game.Id;
@@ -1099,11 +1099,11 @@ begin
 
     if RestoredCount = 0 then
     begin
-      ErrMsg := 'Không tìm thấy file khôi phục hợp lệ trong bản sao lưu cho cấu hình game hiện tại.';
+      ErrMsg := 'Không tìm thấy tệp khôi phục hợp lệ trong bản sao lưu cho cấu hình game hiện tại.';
       Exit(False);
     end;
 
-    Msg := 'Đã gỡ bản Việt hóa và khôi phục ' + IntToStr(RestoredCount) + ' file từ bản sao lưu.';
+    Msg := 'Đã gỡ bản Việt hóa và khôi phục ' + IntToStr(RestoredCount) + ' tệp từ bản sao lưu.';
     Storage.WritePatchHistory(GameId, InstalledVer, BackupDir, 'restored', Msg, IgnErr);
     EmitProgress(ProgressCb, ProgressUserData, GH_STAGE_COMPLETE, 100, 0, 0, Int32(RestoredCount), Int32(RestoredCount), '');
 
