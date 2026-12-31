@@ -143,7 +143,6 @@ extern "user32" fn BeginPaint(hWnd: HWND, lpPaint: *PAINTSTRUCT) callconv(.winap
 extern "user32" fn EndPaint(hWnd: HWND, lpPaint: *const PAINTSTRUCT) callconv(.winapi) BOOL;
 extern "user32" fn SetWindowLongPtrW(hWnd: HWND, nIndex: i32, dwNewLong: isize) callconv(.winapi) isize;
 extern "user32" fn GetWindowLongPtrW(hWnd: HWND, nIndex: i32) callconv(.winapi) isize;
-extern "user32" fn MessageBoxW(hWnd: HWND, lpText: [*:0]const u16, lpCaption: [*:0]const u16, uType: UINT) callconv(.winapi) i32;
 extern "user32" fn GetKeyState(nVirtKey: i32) callconv(.winapi) i16;
 
 const COINIT_APARTMENTTHREADED: DWORD = 0x2;
@@ -172,10 +171,6 @@ const STD_OUTPUT_HANDLE: DWORD = 0xFFFFFFF5;
 const LOAD_LIBRARY_SEARCH_APPLICATION_DIR: DWORD = 0x00000200;
 const LOAD_LIBRARY_SEARCH_SYSTEM32: DWORD = 0x00000800;
 const CP_UTF8: UINT = 65001;
-const MB_YESNO: UINT = 0x00000004;
-const MB_ICONWARNING: UINT = 0x00000030;
-const MB_DEFBUTTON2: UINT = 0x00000100;
-const IDYES: i32 = 6;
 
 const FnSetDefaultDllDirectories = *const fn (DWORD) callconv(.winapi) BOOL;
 
@@ -441,15 +436,6 @@ const ShellCtx = struct {
             w.enqueueJob(j);
             self.ensureAnimRunning();
         }
-    }
-
-    fn confirmUninstall(self: *ShellCtx, idx: usize) bool {
-        if (idx >= self.app.game_count) return false;
-        const gm = &self.app.games[idx];
-        var msg_w: [512:0]u16 = @splat(0);
-        const msg_ptr = state.formatConfirmUninstallUtf16(gm.title.slice(), &msg_w);
-        const cap_w = std.unicode.utf8ToUtf16LeStringLiteral("Xác nhận gỡ bản Việt hóa");
-        return MessageBoxW(self.hwnd, msg_ptr, cap_w, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES;
     }
 
     fn startRealUninstall(self: *ShellCtx, idx: usize) void {
@@ -753,9 +739,20 @@ const ShellCtx = struct {
                 }
             },
             .detail_uninstall_btn => {
-                if (self.confirmUninstall(idx)) {
-                    self.startRealUninstall(idx);
+                if (!self.app.op_active and idx < self.app.game_count) {
+                    self.app.openConfirmUninstall(idx);
+                    self.ensureAnimRunning();
                 }
+            },
+            .modal_scrim, .modal_cancel => {
+                self.app.closeConfirmUninstall();
+                self.ensureAnimRunning();
+            },
+            .modal_card => {},
+            .modal_confirm => {
+                const midx = self.app.modal_game_index;
+                self.app.closeConfirmUninstall();
+                self.startRealUninstall(midx);
             },
             .detail_exe_picker => {
                 if (idx >= self.app.game_count or self.app.op_active) return;
@@ -1075,7 +1072,8 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
                     c.ensureAnimRunning();
                 } else if (hit.kind == .card or hit.kind == .chevron_left or hit.kind == .chevron_right or
                     hit.kind == .home_primary_cta or hit.kind == .home_detail_btn or hit.kind == .detail_exe_picker or
-                    hit.kind == .detail_back or hit.kind == .settings_back or hit.kind == .detail_primary_cta)
+                    hit.kind == .detail_back or hit.kind == .settings_back or hit.kind == .detail_primary_cta or
+                    hit.kind == .modal_cancel or hit.kind == .modal_confirm)
                 {
                     c.requestRedraw();
                 }
@@ -1211,6 +1209,7 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
 
         WM_MOUSEWHEEL => {
             if (ctx) |c| {
+                if (c.app.confirm_uninstall_open) return 0;
                 const delta = hiwordSigned(@bitCast(wparam));
                 if (c.app.screen == .home and c.app.game_count > 1 and c.app.detail_spring.value < 0.15) {
                     c.app.stepCarousel(if (delta > 0) -1 else 1);
@@ -1236,6 +1235,7 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
 
         WM_MOUSEHWHEEL => {
             if (ctx) |c| {
+                if (c.app.confirm_uninstall_open) return 0;
                 const delta = hiwordSigned(@bitCast(wparam));
                 if (c.app.screen == .home and c.app.game_count > 1 and c.app.detail_spring.value < 0.15) {
                     c.app.stepCarousel(if (delta > 0) 1 else -1);
@@ -1247,6 +1247,30 @@ fn wndProc(hwnd: HWND, msg: UINT, wparam: WPARAM, lparam: LPARAM) callconv(.wina
 
         WM_KEYDOWN => {
             if (ctx) |c| {
+                if (c.app.confirm_uninstall_open) {
+                    switch (wparam) {
+                        VK_ESCAPE => {
+                            c.app.closeConfirmUninstall();
+                            c.ensureAnimRunning();
+                        },
+                        VK_TAB, VK_LEFT, VK_RIGHT => {
+                            const shift = (GetKeyState(VK_SHIFT_I32) & @as(i16, -32768)) != 0;
+                            c.app.kb_focus_visible = true;
+                            _ = c.app.moveFocus(if (shift or wparam == VK_LEFT) -1 else 1);
+                            c.ensureAnimRunning();
+                        },
+                        VK_RETURN, VK_SPACE => {
+                            if (c.app.focusedHit()) |fh| {
+                                c.dispatchClick(fh);
+                            } else {
+                                c.app.closeConfirmUninstall();
+                                c.ensureAnimRunning();
+                            }
+                        },
+                        else => {},
+                    }
+                    return 0;
+                }
                 switch (wparam) {
                     VK_TAB => {
                         const shift = (GetKeyState(VK_SHIFT_I32) & @as(i16, -32768)) != 0;

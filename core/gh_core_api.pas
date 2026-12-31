@@ -371,17 +371,40 @@ end;
 
 function gh_core_set_game_dir(game_id_utf8, game_dir_utf8: PAnsiChar; out_err: PPAnsiChar): Int32; cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_set_game_dir';{$ENDIF}
 var
-  ErrMsg: UTF8String;
+  GameId, PathStr, ErrMsg, IgnErr, LowerPath: UTF8String;
+  FoundMeta, IsExePath: Boolean;
+  Meta: TCachedGameMeta;
 begin
   try
     if out_err <> nil then out_err^ := nil;
     if (game_id_utf8 = nil) or (game_dir_utf8 = nil) then Exit(GH_ERR_INVALID_ARG);
     if not EnsureCoreReady(ErrMsg) then begin SetOutStr(out_err, ErrMsg); Exit(GH_ERR_IO); end;
-    if not GStorage.SetGameDir(CStrToUtf8(game_id_utf8), CStrToUtf8(game_dir_utf8), ErrMsg) then
+    GameId := CStrToUtf8(game_id_utf8);
+    PathStr := Trim(CStrToUtf8(game_dir_utf8));
+    if not GStorage.SetGameDir(GameId, PathStr, ErrMsg) then
     begin
       SetOutStr(out_err, ErrMsg);
       Exit(GH_ERR_IO);
     end;
+
+    LowerPath := LowerCase(PathStr);
+    IsExePath := GhFileExists(PathStr) or
+      ((Length(LowerPath) > 4) and (Copy(LowerPath, Length(LowerPath) - 3, 4) = '.exe'));
+    FoundMeta := GStorage.LoadCachedGameMeta(GameId, FoundMeta, Meta, IgnErr) and FoundMeta;
+    if IsExePath then
+    begin
+      if not FoundMeta then FillChar(Meta, SizeOf(Meta), 0);
+      Meta.GameId := GameId;
+      Meta.GameExePath := PathStr;
+      GStorage.SaveCachedGameMeta(Meta, IgnErr);
+    end
+    else if FoundMeta and (Trim(Meta.GameExePath) <> '') and
+            (not GhSamePath(GhParentDir(Meta.GameExePath), PathStr)) then
+    begin
+      Meta.GameExePath := '';
+      GStorage.SaveCachedGameMeta(Meta, IgnErr);
+    end;
+
     Result := GH_OK;
   except
     on E: Exception do begin SetOutStr(out_err, UTF8String(E.Message)); Result := GH_ERR_IO; end;
@@ -391,14 +414,17 @@ end;
 function gh_core_get_game_dir(game_id_utf8: PAnsiChar; out_dir, out_err: PPAnsiChar): Int32; cdecl; {$IFDEF GH_STATIC_CORE}public name 'gh_core_get_game_dir';{$ENDIF}
 var
   Found: Boolean;
-  DirStr, ErrMsg: UTF8String;
+  DirStr, ErrMsg, IgnErr: UTF8String;
+  Cfg: TLauncherConfig;
 begin
   try
     if out_dir <> nil then out_dir^ := nil;
     if out_err <> nil then out_err^ := nil;
     if game_id_utf8 = nil then Exit(GH_ERR_INVALID_ARG);
     if not EnsureCoreReady(ErrMsg) then begin SetOutStr(out_err, ErrMsg); Exit(GH_ERR_IO); end;
-    if not GStorage.GetGameDir(CStrToUtf8(game_id_utf8), Found, DirStr, ErrMsg) then
+    if not LoadCurrentConfig(Cfg, IgnErr) then
+      Cfg := GhDefaultLauncherConfig;
+    if not GhResolveSavedGamePath(GStorage, CStrToUtf8(game_id_utf8), Cfg, Found, DirStr, ErrMsg) then
     begin
       SetOutStr(out_err, ErrMsg);
       Exit(GH_ERR_IO);

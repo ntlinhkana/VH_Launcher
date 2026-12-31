@@ -155,8 +155,10 @@ pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
 
     const detail_t = spring.clamp01(app.detail_spring.value);
     const settings_t = spring.clamp01(app.settings_spring.value);
+    const modal_t = spring.clamp01(app.modal_spring.value);
+    const allow_bg_hits = !app.confirm_uninstall_open and modal_t < 0.08;
     const show_under = settings_t < 0.995;
-    const allow_under_hits = settings_t < 0.12;
+    const allow_under_hits = settings_t < 0.12 and allow_bg_hits;
 
     if (show_under) {
         const under_alpha = 1.0 - spring.smoothstep(0.0, 0.42, settings_t);
@@ -192,20 +194,26 @@ pub fn render(g: *d2d.Gfx, app: *state.AppState) void {
     }
 
     if (settings_t > 0.004) {
-        drawSettingsView(g, app, pal, w, h, settings_t);
+        drawSettingsView(g, app, pal, w, h, settings_t, allow_bg_hits);
     }
 
     if (app.offline_mode and app.game_count > 0 and settings_t < 0.25) {
         drawOfflineBanner(g, app, pal, w, detail_t, allow_under_hits);
     }
 
-    drawTitlebar(g, app, pal, w, detail_t, settings_t);
+    drawTitlebar(g, app, pal, w, detail_t, settings_t, allow_bg_hits);
 
-    if (app.kb_focus_visible) {
+    if (modal_t > 0.005) {
+        drawConfirmUninstallModal(g, app, w, h, modal_t);
+    }
+
+    if (app.kb_focus_visible and (!app.confirm_uninstall_open or modal_t > 0.90)) {
         drawFocusRing(g, app, pal, w, h);
     }
 
-    drawTooltip(g, app, w, h);
+    if (!app.confirm_uninstall_open) {
+        drawTooltip(g, app, w, h);
+    }
 
     if (app.toast_spring.value > 0.01) {
         drawToast(g, app, pal, w, h);
@@ -337,7 +345,7 @@ fn drawEmptyOrLoadingHome(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette,
     }
 }
 
-fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, detail_t: f32, settings_t: f32) void {
+fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, detail_t: f32, settings_t: f32, allow_action_hits: bool) void {
     const tb_h: f32 = @floatFromInt(app.tokens.titlebar_height);
     const over_hero = (detail_t > 0.55) and (settings_t < 0.5);
 
@@ -388,7 +396,7 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
         if (ref_spinning) pal.accent_light else if (ref_hover) 0xFFFFFFFF else 0xB8FFFFFF,
         app.refresh_spinner.angle,
     );
-    app.pushHit(.title_refresh, 0, ref_r, !app.catalog_loading and !app.op_active);
+    if (allow_action_hits) app.pushHit(.title_refresh, 0, ref_r, !app.catalog_loading and !app.op_active);
 
     const gear_hover = app.hover_kind == .title_settings;
     const gear_pressed = app.isPressed(.title_settings, 0);
@@ -410,7 +418,7 @@ fn drawTitlebar(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, d
         gear_col,
         settings_t * (std.math.pi / 3.0),
     );
-    app.pushHit(.title_settings, 0, gear_r, true);
+    if (allow_action_hits) app.pushHit(.title_settings, 0, gear_r, true);
 
     if (app.hover_kind == .caption_min) g.fillRect(min_r, 0x18FFFFFF);
     icons.drawCaptionMinimize(g, min_r.x + min_r.w * 0.5, min_r.y + min_r.h * 0.5, 0xE6FFFFFF);
@@ -1353,14 +1361,14 @@ fn measureSettingsRowHeight(g: *d2d.Gfx, title: []const u8, sub: []const u8, tex
     return .{ .title_h = title_h, .sub_h = sub_h, .row_h = row_h };
 }
 
-fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, h: f32, settings_t: f32) void {
+fn drawSettingsView(g: *d2d.Gfx, app: *state.AppState, pal: state.Palette, w: f32, h: f32, settings_t: f32, allow_hits: bool) void {
     const enter_alpha = spring.smoothstep(0.30, 0.94, settings_t);
     if (enter_alpha <= 0.01) return;
 
     const ease = spring.smoothstep(0.0, 1.0, settings_t);
     const scale = spring.lerp(0.975, 1.0, ease);
     const slide_base = (1.0 - ease) * 26.0;
-    const can_hit = app.screen == .settings and settings_t > 0.65;
+    const can_hit = allow_hits and app.screen == .settings and settings_t > 0.65;
     const scroll_y = app.settings_scroll.value;
 
     const tb_h: f32 = @floatFromInt(app.tokens.titlebar_height);
@@ -1610,6 +1618,125 @@ fn drawButtonDisabled(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, labe
     g.fillRoundedRect(r, 8.0, app.tokens.disabled_btn);
     g.drawRoundedRect(r, 8.0, app.tokens.disabled_border, 1.0);
     g.drawText(label, .body_semibold, 13.5, r, app.tokens.disabled_text, .center, .center, true);
+}
+
+fn drawButtonDanger(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, label: []const u8, hovered: bool, pressed: bool) void {
+    const rr = if (pressed) d2d.Rect{ .x = r.x, .y = r.y + 1.0, .w = r.w, .h = r.h } else r;
+    const bg: u32 = if (pressed) 0xFFA22317 else if (hovered) 0xFFD93829 else app.tokens.danger;
+    g.drawSoftShadow(rr, 8.0, 10.0, if (pressed) 2.0 else 4.0, if (pressed) 0.18 else if (hovered) 0.42 else 0.28);
+    g.fillRoundedRect(rr, 8.0, bg);
+    if (hovered and !pressed) {
+        const rev = [_]d2d.GradientStop{
+            .{ .pos = 0.0, .argb = 0x26FFFFFF },
+            .{ .pos = 1.0, .argb = 0x00FFFFFF },
+        };
+        g.fillRadialGrad(rr, 8.0, app.mouse_x, app.mouse_y, 68.0, 68.0, &rev);
+    }
+    g.drawSpecularBorder(rr, 8.0, if (pressed) 0x2CFFFFFF else 0x4CFFFFFF, 0x18000000, 1.0);
+    g.drawText(label, .body_semibold, 13.5, rr, 0xFFFFFFFF, .center, .center, true);
+}
+
+fn drawConfirmUninstallModal(g: *d2d.Gfx, app: *state.AppState, w: f32, h: f32, modal_t: f32) void {
+    const fade = spring.smoothstep(0.0, 1.0, modal_t);
+    if (fade <= 0.01) return;
+
+    const tb_h: f32 = @floatFromInt(app.tokens.titlebar_height);
+    const cap_w: f32 = @floatFromInt(app.tokens.caption_btn_width);
+    const can_hit = app.confirm_uninstall_open and modal_t > 0.35;
+
+    g.fillRect(.{ .x = 0.0, .y = 0.0, .w = @max(0.0, w - cap_w * 3.0), .h = tb_h }, spring.withAlpha(0xFF06080D, 0.56 * fade));
+    const scrim_r = d2d.Rect{ .x = 0.0, .y = tb_h, .w = w, .h = @max(1.0, h - tb_h) };
+    g.fillRect(scrim_r, spring.withAlpha(0xFF06080D, 0.72 * fade));
+    if (can_hit) app.pushHit(.modal_scrim, 0, scrim_r, false);
+
+    const idx = app.modal_game_index;
+    const title_slice: []const u8 = if (idx < app.game_count) app.games[idx].title.slice() else "";
+    var body_buf: [512]u8 = undefined;
+    const body_txt = if (title_slice.len > 0)
+        (std.fmt.bufPrint(&body_buf, "Bạn có chắc muốn gỡ bản Việt hóa của \"{s}\"?", .{title_slice}) catch "Bạn có chắc muốn gỡ bản Việt hóa này?")
+    else
+        "Bạn có chắc muốn gỡ bản Việt hóa này?";
+    const sub_txt = "Ứng dụng sẽ khôi phục tệp gốc của game từ bản sao lưu.";
+
+    const card_w = @min(460.0, @max(320.0, w - 48.0));
+    const inner_w = card_w - 48.0;
+    const hdr_txt_w = @max(140.0, inner_w - 46.0);
+    const hdr_m = g.measureText("Xác nhận gỡ bản Việt hóa", .display_semibold, 17.0, hdr_txt_w, 80.0, false);
+    const hdr_h = @max(34.0, @ceil(hdr_m.height) + 4.0);
+    const body_m = g.measureText(body_txt, .body_medium, 13.5, inner_w, 240.0, false);
+    const body_h = @max(22.0, @ceil(body_m.height) + 4.0);
+    const sub_m = g.measureText(sub_txt, .body_regular, 12.5, inner_w, 160.0, false);
+    const sub_h = @max(20.0, @ceil(sub_m.height) + 4.0);
+
+    const footer_h: f32 = 68.0;
+    const body_section_h = 24.0 + hdr_h + 14.0 + body_h + 8.0 + sub_h + 22.0;
+    const card_h = body_section_h + footer_h;
+    const lift_y = (1.0 - fade) * 10.0;
+    const card_r = d2d.Rect{
+        .x = (w - card_w) * 0.5,
+        .y = @max(tb_h + 16.0, tb_h + (h - tb_h - card_h) * 0.46) + lift_y,
+        .w = card_w,
+        .h = card_h,
+    };
+
+    const scale = spring.lerp(0.95, 1.0, fade);
+    g.pushOpacity(fade);
+    if (modal_t < 0.996) {
+        const cx = card_r.x + card_r.w * 0.5;
+        const cy = card_r.y + card_r.h * 0.5;
+        g.setTransform(scale, 0, 0, scale, cx * (1.0 - scale), cy * (1.0 - scale));
+    }
+
+    g.drawSoftShadow(card_r, 14.0, 28.0, 14.0, 0.75 * fade);
+    g.pushRoundedClip(card_r, 14.0, 1.0);
+    g.fillRect(card_r, 0xFA1F222B);
+    const foot_y = card_r.y + body_section_h;
+    g.fillRect(.{ .x = card_r.x, .y = foot_y, .w = card_r.w, .h = footer_h }, 0xFA171921);
+    g.drawLine(card_r.x, foot_y, card_r.x + card_r.w, foot_y, app.tokens.rule, 1.0);
+    g.popRoundedClip();
+    g.drawSpecularBorder(card_r, 14.0, 0x3CFFFFFF, 0x16FFFFFF, 1.0);
+
+    if (can_hit) app.pushHit(.modal_card, idx, card_r, false);
+
+    const badge_r = d2d.Rect{ .x = card_r.x + 24.0, .y = card_r.y + 24.0, .w = 34.0, .h = 34.0 };
+    g.fillRoundedRect(badge_r, 8.0, 0x34C42B1C);
+    g.drawRoundedRect(badge_r, 8.0, 0x58FF7266, 1.0);
+    icons.drawShieldAlert(g, badge_r.x + badge_r.w * 0.5, badge_r.y + badge_r.h * 0.5, 17.0, 0xFFFF857A);
+
+    g.drawText(
+        "Xác nhận gỡ bản Việt hóa",
+        .display_semibold,
+        17.0,
+        .{ .x = card_r.x + 70.0, .y = card_r.y + 24.0, .w = hdr_txt_w, .h = hdr_h },
+        app.tokens.ink,
+        .left,
+        .center,
+        false,
+    );
+
+    const body_y = card_r.y + 24.0 + hdr_h + 14.0;
+    g.drawText(body_txt, .body_medium, 13.5, .{ .x = card_r.x + 24.0, .y = body_y, .w = inner_w, .h = body_h }, app.tokens.ink_2, .left, .top, false);
+    g.drawText(sub_txt, .body_regular, 12.5, .{ .x = card_r.x + 24.0, .y = body_y + body_h + 8.0, .w = inner_w, .h = sub_h }, app.tokens.ink_3, .left, .top, false);
+
+    const btn_h: f32 = 36.0;
+    const btn_y = foot_y + (footer_h - btn_h) * 0.5;
+    const cancel_w: f32 = 96.0;
+    const confirm_w: f32 = 122.0;
+    const cancel_r = d2d.Rect{ .x = card_r.x + card_r.w - 24.0 - cancel_w, .y = btn_y, .w = cancel_w, .h = btn_h };
+    const confirm_r = d2d.Rect{ .x = cancel_r.x - 10.0 - confirm_w, .y = btn_y, .w = confirm_w, .h = btn_h };
+
+    drawButtonDanger(g, app, confirm_r, "Gỡ cài đặt", app.hover_kind == .modal_confirm, app.isPressed(.modal_confirm, idx));
+    drawButtonGlass(g, app, cancel_r, "Hủy", app.hover_kind == .modal_cancel, app.isPressed(.modal_cancel, idx));
+
+    if (can_hit) {
+        app.pushHit(.modal_cancel, idx, cancel_r, true);
+        app.pushHit(.modal_confirm, idx, confirm_r, true);
+    }
+
+    if (modal_t < 0.996) {
+        g.resetTransform();
+    }
+    g.popOpacity();
 }
 
 fn drawFloatingBackButton(g: *d2d.Gfx, app: *const state.AppState, r: d2d.Rect, hovered: bool, pressed: bool) void {

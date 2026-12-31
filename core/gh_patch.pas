@@ -171,7 +171,7 @@ function GhPreviewResultToJson(const R: TPreviewPatchResult): UTF8String;
 implementation
 
 uses
-  Windows, fpjson, gh_winfs, gh_crypto;
+  Windows, fpjson, gh_winfs, gh_crypto, gh_launch;
 
 type
   TDownloadProgressCtx = record
@@ -498,6 +498,57 @@ begin
   end;
 end;
 
+function ResolveGameRootAndExe(
+  Storage: TGhStorage;
+  const GameId, PreferredSlug, InputPath: UTF8String;
+  out GameRoot, ResolvedExe, ErrMsg: UTF8String
+): Boolean;
+var
+  Trimmed, IgnErr, FoundExe: UTF8String;
+  FoundMeta: Boolean;
+  Meta: TCachedGameMeta;
+begin
+  GameRoot := '';
+  ResolvedExe := '';
+  ErrMsg := '';
+  Trimmed := Trim(InputPath);
+  if Trimmed = '' then
+  begin
+    ErrMsg := 'Game executable path does not exist';
+    Exit(False);
+  end;
+
+  if GhFileExists(Trimmed) then
+  begin
+    ResolvedExe := Trimmed;
+    GameRoot := GhParentDir(Trimmed);
+    if GameRoot = '' then
+    begin
+      ErrMsg := 'Failed to resolve game folder from executable path';
+      Exit(False);
+    end;
+    Exit(True);
+  end;
+
+  if GhDirExists(Trimmed) then
+  begin
+    GameRoot := GhNormalizeDirPath(Trimmed);
+    if Storage <> nil then
+    begin
+      FoundMeta := Storage.LoadCachedGameMeta(GameId, FoundMeta, Meta, IgnErr) and FoundMeta;
+      if FoundMeta and (Trim(Meta.GameExePath) <> '') and GhFileExists(Meta.GameExePath) and
+         GhSamePath(GhParentDir(Meta.GameExePath), GameRoot) then
+        ResolvedExe := Trim(Meta.GameExePath);
+    end;
+    if (ResolvedExe = '') and GhFindExeInDir(GameRoot, PreferredSlug, FoundExe) then
+      ResolvedExe := FoundExe;
+    Exit(True);
+  end;
+
+  ErrMsg := 'Game executable path does not exist';
+  Result := False;
+end;
+
 function GhInstallPatchResolved(
   Storage: TGhStorage;
   const AppDataDir: UTF8String;
@@ -514,7 +565,7 @@ function GhInstallPatchResolved(
   out ErrMsg: UTF8String
 ): Boolean;
 var
-  GameRoot, TempExtractDir, ContentRoot, RollbackTempDir: UTF8String;
+  GameRoot, ResolvedExe, TempExtractDir, ContentRoot, RollbackTempDir: UTF8String;
   HasPackage, WasCancelled, IsLocked: Boolean;
   FilesToPatch: TPatchFileArray;
   HasPatchSub, HasBackupSub, UseExternalBackup: Boolean;
@@ -539,17 +590,8 @@ begin
 
   EmitProgress(ProgressCb, ProgressUserData, GH_STAGE_PREPARE, 5, 0, 0, 0, 0, '');
 
-  if not GhFileExists(GameExePath) then
-  begin
-    ErrMsg := 'Game executable path does not exist';
+  if not ResolveGameRootAndExe(Storage, Game.Id, LowerCase(Game.Slug), GameExePath, GameRoot, ResolvedExe, ErrMsg) then
     Exit(False);
-  end;
-  GameRoot := GhParentDir(GameExePath);
-  if GameRoot = '' then
-  begin
-    ErrMsg := 'Failed to resolve game folder from executable path';
-    Exit(False);
-  end;
 
   if not Storage.SetGameDir(Game.Id, GameRoot, ErrMsg) then
     Exit(False);
@@ -560,7 +602,7 @@ begin
   if Game.HasEngineProfileId then CachedMeta.EngineProfileId := Game.EngineProfileId else CachedMeta.EngineProfileId := '';
   if Game.HasPatchSubpathOverride then CachedMeta.PatchSubpathOverride := Game.PatchSubpathOverride else CachedMeta.PatchSubpathOverride := '';
   if Game.HasBackupSubpathOverride then CachedMeta.BackupSubpathOverride := Game.BackupSubpathOverride else CachedMeta.BackupSubpathOverride := '';
-  CachedMeta.GameExePath := GameExePath;
+  CachedMeta.GameExePath := ResolvedExe;
   Storage.SaveCachedGameMeta(CachedMeta, IgnErr);
 
   if not PreparePackageContentRoot(
@@ -838,7 +880,10 @@ begin
   ErrMsg := '';
   TempExtractDir := '';
 
-  GameRoot := GhParentDir(GameExePath);
+  if GhDirExists(GameExePath) then
+    GameRoot := GhNormalizeDirPath(GameExePath)
+  else
+    GameRoot := GhParentDir(GameExePath);
   if GameRoot = '' then
   begin
     ErrMsg := 'Failed to resolve game folder from executable path';
@@ -929,7 +974,7 @@ function GhUninstallPatch(
 ): Boolean;
 var
   FoundInstall, FoundMeta, GotApi, UseLegacyNested, IsLocked: Boolean;
-  InstalledVer, BackupDir, GameRoot, GameTitle: UTF8String;
+  InstalledVer, BackupDir, GameRoot, ResolvedExe, GameTitle: UTF8String;
   HasEngId, HasPatchOvr, HasBackupOvr: Boolean;
   EngId, PatchOvr, BackupOvr: UTF8String;
   HasPatchSub, HasBackupSub: Boolean;
@@ -946,17 +991,8 @@ begin
   ErrMsg := '';
   EmitProgress(ProgressCb, ProgressUserData, GH_STAGE_PREPARE, 10, 0, 0, 0, 0, '');
 
-  if not GhFileExists(GameExePath) then
-  begin
-    ErrMsg := 'Game executable path does not exist';
+  if not ResolveGameRootAndExe(Storage, GameId, '', GameExePath, GameRoot, ResolvedExe, ErrMsg) then
     Exit(False);
-  end;
-  GameRoot := GhParentDir(GameExePath);
-  if GameRoot = '' then
-  begin
-    ErrMsg := 'Failed to resolve game folder from executable path';
-    Exit(False);
-  end;
 
   if not Storage.GetLatestSuccessfulInstall(GameId, FoundInstall, InstalledVer, BackupDir, ErrMsg) then
     Exit(False);

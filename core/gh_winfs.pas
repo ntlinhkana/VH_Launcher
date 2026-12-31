@@ -25,6 +25,8 @@ function Utf8ToWide(const S: UTF8String): UnicodeString;
 function WideToUtf8(const W: UnicodeString): UTF8String;
 function NormalizeWinSlashes(const P: UTF8String): UTF8String;
 function NormalizeForwardSlashes(const P: UTF8String): UTF8String;
+function GhNormalizeDirPath(const P: UTF8String): UTF8String;
+function GhSamePath(const A, B: UTF8String): Boolean;
 function ToLongWinPathW(const P: UTF8String): UnicodeString;
 
 function GhValidateSubpath(const Subpath: UTF8String; out ErrorCode: Int32): UTF8String;
@@ -121,6 +123,16 @@ begin
   end;
   if L <> Length(Result) then
     SetLength(Result, L);
+end;
+
+function GhNormalizeDirPath(const P: UTF8String): UTF8String;
+begin
+  Result := StripTrailingSeps(NormalizeWinSlashes(Trim(P)));
+end;
+
+function GhSamePath(const A, B: UTF8String): Boolean;
+begin
+  Result := WideSameText(Utf8ToWide(GhNormalizeDirPath(A)), Utf8ToWide(GhNormalizeDirPath(B)));
 end;
 
 function ToLongWinPathW(const P: UTF8String): UnicodeString;

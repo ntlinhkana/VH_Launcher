@@ -7,6 +7,21 @@ interface
 uses
   SysUtils, gh_storage, gh_config;
 
+function GhFindExeInDir(
+  const WorkDir: UTF8String;
+  const PreferredSlug: UTF8String;
+  out ExePath: UTF8String
+): Boolean;
+
+function GhResolveSavedGamePath(
+  Storage: TGhStorage;
+  const GameId: UTF8String;
+  const Cfg: TLauncherConfig;
+  out Found: Boolean;
+  out SavedPath: UTF8String;
+  out ErrMsg: UTF8String
+): Boolean;
+
 function GhResolveGameExeToRun(
   Storage: TGhStorage;
   const GameId: UTF8String;
@@ -31,58 +46,35 @@ implementation
 uses
   Classes, ShellAPI, Windows, gh_winfs;
 
-function GhResolveGameExeToRun(
-  Storage: TGhStorage;
+function ResolvePreferredSlug(
   const GameId: UTF8String;
-  const Cfg: TLauncherConfig;
-  out ExePath: UTF8String;
-  out WorkDir: UTF8String;
-  out ErrMsg: UTF8String
+  FoundMeta: Boolean;
+  const Meta: TCachedGameMeta;
+  const Cfg: TLauncherConfig
+): UTF8String;
+var
+  I: Integer;
+begin
+  if FoundMeta and (Meta.Slug <> '') then
+    Exit(LowerCase(Meta.Slug));
+  for I := 0 to High(Cfg.Games) do
+    if (IntToStr(Cfg.Games[I].Id) = String(GameId)) or (LowerCase(Cfg.Games[I].Slug) = LowerCase(GameId)) then
+      Exit(LowerCase(Cfg.Games[I].Slug));
+  Result := '';
+end;
+
+function GhFindExeInDir(
+  const WorkDir: UTF8String;
+  const PreferredSlug: UTF8String;
+  out ExePath: UTF8String
 ): Boolean;
 var
-  FoundMeta, FoundDir: Boolean;
-  Meta: TCachedGameMeta;
-  Dirs, Files: TStringList;
-  ExeList: TStringList;
+  Dirs, Files, ExeList: TStringList;
   I: Integer;
-  FName, LowerStem, PreferredSlug, IgnErr: UTF8String;
+  FName, LowerStem: UTF8String;
 begin
   ExePath := '';
-  WorkDir := '';
-  ErrMsg := '';
-
-  FoundMeta := Storage.LoadCachedGameMeta(GameId, FoundMeta, Meta, IgnErr) and FoundMeta;
-  if FoundMeta and (Meta.GameExePath <> '') and GhFileExists(Meta.GameExePath) then
-  begin
-    ExePath := Meta.GameExePath;
-    WorkDir := GhParentDir(Meta.GameExePath);
-    Exit(True);
-  end;
-
-  if not Storage.GetGameDir(GameId, FoundDir, WorkDir, ErrMsg) then Exit(False);
-  if (not FoundDir) or (WorkDir = '') then
-  begin
-    ErrMsg := 'Chưa cài đặt game. Vui lòng cài đặt patch trước.';
-    Exit(False);
-  end;
-  if not GhDirExists(WorkDir) then
-  begin
-    ErrMsg := 'Thư mục game không tồn tại: ' + WorkDir;
-    Exit(False);
-  end;
-
-  PreferredSlug := '';
-  if FoundMeta and (Meta.Slug <> '') then
-    PreferredSlug := LowerCase(Meta.Slug)
-  else
-  begin
-    for I := 0 to High(Cfg.Games) do
-      if (IntToStr(Cfg.Games[I].Id) = String(GameId)) or (LowerCase(Cfg.Games[I].Slug) = LowerCase(GameId)) then
-      begin
-        PreferredSlug := LowerCase(Cfg.Games[I].Slug);
-        Break;
-      end;
-  end;
+  if not GhDirExists(WorkDir) then Exit(False);
 
   Dirs := TStringList.Create;
   Files := TStringList.Create;
@@ -97,11 +89,7 @@ begin
     end;
     ExeList.Sort;
 
-    if ExeList.Count = 0 then
-    begin
-      ErrMsg := 'Không tìm thấy file .exe trong thư mục game: ' + WorkDir;
-      Exit(False);
-    end;
+    if ExeList.Count = 0 then Exit(False);
 
     if PreferredSlug <> '' then
       for I := 0 to ExeList.Count - 1 do
@@ -131,6 +119,131 @@ begin
     Files.Free;
     Dirs.Free;
   end;
+end;
+
+function GhResolveSavedGamePath(
+  Storage: TGhStorage;
+  const GameId: UTF8String;
+  const Cfg: TLauncherConfig;
+  out Found: Boolean;
+  out SavedPath: UTF8String;
+  out ErrMsg: UTF8String
+): Boolean;
+var
+  FoundDir, FoundMeta: Boolean;
+  DirStr, FoundExe, IgnErr, PreferredSlug: UTF8String;
+  Meta: TCachedGameMeta;
+begin
+  Found := False;
+  SavedPath := '';
+  ErrMsg := '';
+
+  if not Storage.GetGameDir(GameId, FoundDir, DirStr, ErrMsg) then
+    Exit(False);
+  DirStr := Trim(DirStr);
+
+  FoundMeta := Storage.LoadCachedGameMeta(GameId, FoundMeta, Meta, IgnErr) and FoundMeta;
+  Meta.GameExePath := Trim(Meta.GameExePath);
+  PreferredSlug := ResolvePreferredSlug(GameId, FoundMeta, Meta, Cfg);
+
+  if FoundDir and (DirStr <> '') and GhFileExists(DirStr) then
+  begin
+    Found := True;
+    SavedPath := DirStr;
+    Exit(True);
+  end;
+
+  if FoundMeta and (Meta.GameExePath <> '') and GhFileExists(Meta.GameExePath) then
+  begin
+    if (not FoundDir) or (DirStr = '') or (not GhDirExists(DirStr)) or
+       GhSamePath(GhParentDir(Meta.GameExePath), DirStr) then
+    begin
+      Found := True;
+      SavedPath := Meta.GameExePath;
+      Exit(True);
+    end;
+  end;
+
+  if FoundDir and (DirStr <> '') and GhDirExists(DirStr) then
+  begin
+    if GhFindExeInDir(DirStr, PreferredSlug, FoundExe) then
+    begin
+      Found := True;
+      SavedPath := FoundExe;
+      Exit(True);
+    end;
+    Found := True;
+    SavedPath := DirStr;
+    Exit(True);
+  end;
+
+  if FoundDir and (DirStr <> '') then
+  begin
+    Found := True;
+    SavedPath := DirStr;
+    Exit(True);
+  end;
+
+  if FoundMeta and (Meta.GameExePath <> '') then
+  begin
+    Found := True;
+    SavedPath := Meta.GameExePath;
+    Exit(True);
+  end;
+
+  Result := True;
+end;
+
+function GhResolveGameExeToRun(
+  Storage: TGhStorage;
+  const GameId: UTF8String;
+  const Cfg: TLauncherConfig;
+  out ExePath: UTF8String;
+  out WorkDir: UTF8String;
+  out ErrMsg: UTF8String
+): Boolean;
+var
+  FoundMeta, FoundDir: Boolean;
+  Meta: TCachedGameMeta;
+  PreferredSlug, IgnErr: UTF8String;
+begin
+  ExePath := '';
+  WorkDir := '';
+  ErrMsg := '';
+
+  FoundMeta := Storage.LoadCachedGameMeta(GameId, FoundMeta, Meta, IgnErr) and FoundMeta;
+  if FoundMeta and (Meta.GameExePath <> '') and GhFileExists(Meta.GameExePath) then
+  begin
+    ExePath := Meta.GameExePath;
+    WorkDir := GhParentDir(Meta.GameExePath);
+    Exit(True);
+  end;
+
+  if not Storage.GetGameDir(GameId, FoundDir, WorkDir, ErrMsg) then Exit(False);
+  if (not FoundDir) or (WorkDir = '') then
+  begin
+    ErrMsg := 'Chưa cài đặt game. Vui lòng cài đặt patch trước.';
+    Exit(False);
+  end;
+  if GhFileExists(WorkDir) then
+  begin
+    ExePath := WorkDir;
+    WorkDir := GhParentDir(WorkDir);
+    Exit(True);
+  end;
+  if not GhDirExists(WorkDir) then
+  begin
+    ErrMsg := 'Thư mục game không tồn tại: ' + WorkDir;
+    Exit(False);
+  end;
+
+  PreferredSlug := ResolvePreferredSlug(GameId, FoundMeta, Meta, Cfg);
+  if not GhFindExeInDir(WorkDir, PreferredSlug, ExePath) then
+  begin
+    ErrMsg := 'Không tìm thấy file .exe trong thư mục game: ' + WorkDir;
+    Exit(False);
+  end;
+  Result := True;
 end;
 
 function GhRunGame(

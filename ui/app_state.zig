@@ -130,6 +130,10 @@ pub const HitKind = enum {
     settings_open_releases,
     settings_open_data_dir,
     settings_toggle_backdrop,
+    modal_scrim,
+    modal_card,
+    modal_cancel,
+    modal_confirm,
 };
 
 pub const HitTarget = struct {
@@ -141,7 +145,7 @@ pub const HitTarget = struct {
 
 pub fn isFocusable(kind: HitKind) bool {
     return switch (kind) {
-        .none, .caption_min, .caption_max, .caption_close => false,
+        .none, .caption_min, .caption_max, .caption_close, .modal_scrim, .modal_card => false,
         else => true,
     };
 }
@@ -156,20 +160,6 @@ pub fn isTooltipAnchorVisible(kind: HitKind, rect: d2d.Rect, tb_h: f32, win_h: f
         if (rect.y + rect.h <= tb_h or rect.y >= win_h) return false;
     }
     return true;
-}
-
-pub fn formatConfirmUninstallUtf16(title: []const u8, out_w: *[512:0]u16) [*:0]const u16 {
-    const fallback_w = std.unicode.utf8ToUtf16LeStringLiteral("Bạn có chắc muốn gỡ bản Việt hóa này?\n\nỨng dụng sẽ khôi phục tệp gốc của game từ bản sao lưu.");
-    var utf8_buf: [512]u8 = undefined;
-    const msg_utf8 = std.fmt.bufPrint(
-        &utf8_buf,
-        "Bạn có chắc muốn gỡ bản Việt hóa của \"{s}\"?\n\nỨng dụng sẽ khôi phục tệp gốc của game từ bản sao lưu.",
-        .{title},
-    ) catch return fallback_w;
-    const wlen = std.unicode.utf8ToUtf16Le(out_w, msg_utf8) catch return fallback_w;
-    if (wlen == 0) return fallback_w;
-    out_w[wlen] = 0;
-    return out_w;
 }
 
 pub fn clampTooltipRect(anchor: d2d.Rect, tip_w: f32, tip_h: f32, win_w: f32, win_h: f32) d2d.Rect {
@@ -301,6 +291,8 @@ pub const AppState = struct {
     screen: Screen = .home,
     prev_screen: Screen = .home,
     pivot_tab: PivotTab = .overview,
+    confirm_uninstall_open: bool = false,
+    modal_game_index: usize = 0,
 
     op_active: bool = false,
     op_is_uninstall: bool = false,
@@ -325,6 +317,7 @@ pub const AppState = struct {
     track_spring: spring.Spring = spring.Spring.init(0.0),
     detail_spring: spring.Spring = spring.Spring.init(0.0),
     settings_spring: spring.Spring = spring.Spring.init(0.0),
+    modal_spring: spring.Spring = spring.Spring.init(0.0),
     pivot_x_spring: spring.Spring = spring.Spring.init(0.0),
     pivot_w_spring: spring.Spring = spring.Spring.init(78.0),
     pivot_initialized: bool = false,
@@ -596,6 +589,8 @@ pub const AppState = struct {
     }
 
     pub fn closeDetailToHome(self: *AppState) void {
+        self.confirm_uninstall_open = false;
+        self.modal_spring.target = 0.0;
         self.screen = .home;
         self.detail_spring.target = 0.0;
         self.settings_spring.target = 0.0;
@@ -604,7 +599,32 @@ pub const AppState = struct {
         self.focus_index = 0;
     }
 
+    pub fn openConfirmUninstall(self: *AppState, idx: usize) void {
+        if (idx >= self.game_count) return;
+        self.confirm_uninstall_open = true;
+        self.modal_game_index = idx;
+        self.modal_spring.target = 1.0;
+        self.pressed_kind = .none;
+        self.pressed_index = 0;
+        self.hover_kind = .none;
+        self.hover_elapsed = 0.0;
+        self.focus_kind = .modal_cancel;
+        self.focus_index = idx;
+        self.kb_focus_visible = true;
+    }
+
+    pub fn closeConfirmUninstall(self: *AppState) void {
+        self.confirm_uninstall_open = false;
+        self.modal_spring.target = 0.0;
+        self.pressed_kind = .none;
+        self.pressed_index = 0;
+        self.focus_kind = .none;
+        self.focus_index = 0;
+    }
+
     pub fn openSettings(self: *AppState) void {
+        self.confirm_uninstall_open = false;
+        self.modal_spring.target = 0.0;
         if (self.screen == .settings) {
             self.closeSettings();
         } else {
@@ -757,6 +777,13 @@ pub const AppState = struct {
         };
         if (self.settings_spring.step(dt, settings_cfg)) active = true;
 
+        const modal_cfg = spring.SpringConfig{
+            .stiffness = 290.0,
+            .damping = 30.0,
+            .epsilon = 0.002,
+        };
+        if (self.modal_spring.step(dt, modal_cfg)) active = true;
+
         const pivot_cfg = spring.SpringConfig{
             .stiffness = self.tokens.pivot_stiffness,
             .damping = self.tokens.pivot_damping,
@@ -904,14 +931,25 @@ test "stepCarousel clamps cleanly for 2 games" {
     try std.testing.expectEqual(@as(f32, 0.0), app.track_spring.target);
 }
 
-test "formatConfirmUninstallUtf16 falls back cleanly on invalid truncated UTF-8" {
-    var buf: [512:0]u16 = @splat(0);
-    const ok_ptr = formatConfirmUninstallUtf16("Dreamin' Her", &buf);
-    try std.testing.expect(std.mem.len(ok_ptr) > 10);
+test "confirm uninstall modal opens with cancel default focus and traps keyboard tab" {
+    var app = AppState.init(.{}, "test");
+    app.game_count = 1;
+    app.openConfirmUninstall(0);
+    try std.testing.expect(app.confirm_uninstall_open);
+    try std.testing.expectEqual(@as(usize, 0), app.modal_game_index);
+    try std.testing.expectEqual(HitKind.modal_cancel, app.focus_kind);
+    try std.testing.expect(app.kb_focus_visible);
 
-    const bad_utf8 = [_]u8{ 'A', 'B', 0xE1, 0xBB };
-    const fb_ptr = formatConfirmUninstallUtf16(&bad_utf8, &buf);
-    try std.testing.expect(std.mem.len(fb_ptr) > 10);
+    app.clearHits();
+    app.pushHit(.modal_cancel, 0, .{ .x = 500, .y = 420, .w = 100, .h = 36 }, true);
+    app.pushHit(.modal_confirm, 0, .{ .x = 610, .y = 420, .w = 120, .h = 36 }, true);
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.modal_confirm, app.focus_kind);
+    try std.testing.expect(app.moveFocus(1));
+    try std.testing.expectEqual(HitKind.modal_cancel, app.focus_kind);
+
+    app.closeConfirmUninstall();
+    try std.testing.expect(!app.confirm_uninstall_open);
 }
 
 test "isTooltipAnchorVisible hides off-screen detail_exe_picker and shows titlebar anchors" {
